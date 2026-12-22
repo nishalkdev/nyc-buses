@@ -12,10 +12,10 @@ class ApiError extends Error {
 }
 const badKey = () => new ApiError('bad_key', 'The MTA did not accept the key saved in Vercel.');
 
-async function mta(path, query = {}) {
+async function mta(path, query = {}, wait = 20000) {
   const url = `${BASE}${path}?` + Object.entries({ ...query, key: KEY }).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
   let res, body;
-  try { res = await fetch(url, { signal: AbortSignal.timeout(20000), headers: { 'user-agent': 'nyc-buses-3d/2.0' } }); body = await res.text(); }
+  try { res = await fetch(url, { signal: AbortSignal.timeout(wait), headers: { 'user-agent': 'nyc-buses-3d/2.0' } }); body = await res.text(); }
   catch { throw new ApiError('mta_down', 'Could not reach the MTA bus feed.'); }
   if (res.status === 401 || res.status === 403 || /API key is/i.test(body.slice(0, 2000))) throw badKey();
   try { if (res.ok) return JSON.parse(body); } catch {}
@@ -58,6 +58,8 @@ const epoch = v => { const t = Date.parse(text(v) ?? ''); return Number.isNaN(t)
 const whole = v => v == null || v === '' || Number.isNaN(+v) ? null : Math.trunc(+v);
 const list = v => Array.isArray(v) ? v : v ? [v] : [];
 const metresTo = c => whole(c.DistanceFromStop ?? c.Extensions?.Distances?.DistanceFromCall);
+// Alerts arrive with HTML in them; keep plain text and line breaks.
+const plain = v => text(v)?.replace(/<br\s*\/?>|<\/(p|li|div)>/gi, '\n').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&').replace(/\n{3,}/g, '\n\n').trim() || null;
 const slim = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null));
 
 function journey(activity) {
@@ -79,7 +81,7 @@ function journey(activity) {
 function situations(delivery) {
   const out = new Map();
   for (const sx of list(delivery.SituationExchangeDelivery)) for (const s of list(sx.Situations?.PtSituationElement)) {
-    const title = text(s.Summary), body = text(s.Description), id = text(s.SituationNumber) || title || body;
+    const title = plain(s.Summary), full = plain(s.Description), body = title && full?.startsWith(title) ? full.slice(title.length).trim() || null : full, id = text(s.SituationNumber) || title || body;
     if (id) out.set(id, { id, title: title ?? body ?? 'Service alert', body: title ? body : null, routes: [...new Set(list(s.Affects?.VehicleJourneys?.AffectedVehicleJourney).map(a => text(a.LineRef)).filter(Boolean))] });
   }
   return [...out.values()];
@@ -106,8 +108,9 @@ function coord(q, name, min, max) {
 const stopRef = q => param(q, 'stop', /^(MTA_)?\d{4,7}$/).replace('MTA_', '');
 
 const actions = {
+  // The MTA often needs 15 s or more to list every bus.
   vehicles: () => cached('vehicles', ALL_BUSES, async old => {
-    const d = delivery(await mta('/api/siri/vehicle-monitoring.json', { version: 2 }), 'VehicleMonitoringDelivery');
+    const d = delivery(await mta('/api/siri/vehicle-monitoring.json', { version: 2 }, 55000), 'VehicleMonitoringDelivery');
     // Include each bus's previous position, so new visitors see movement straight away.
     const was = new Map(old && now() - old.t < 120 ? old.buses.map(b => [b.id, [b.lon, b.lat]]) : []);
     const buses = list(d.VehicleMonitoringDelivery?.[0]?.VehicleActivity).map(journey).filter(b => b && b.lat && b.lon);
@@ -173,7 +176,8 @@ export default async function handler(req, res) {
     if (!Object.hasOwn(actions, action)) throw new ApiError('bad_request', 'Unknown action.', 400);
     const { data, left } = await actions[action](q);
     body = data;
-    shared = `max-age=${left}`; // Vercel's edge shares this copy between visitors
+    // Vercel's edge shares this copy between visitors, and hands out the last one while it fetches the next.
+    shared = `max-age=${left}, stale-while-revalidate=120`;
   } catch (e) {
     if (!(e instanceof ApiError)) console.error('bus api:', e.message);
     status = e.status || 500;

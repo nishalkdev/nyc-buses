@@ -801,7 +801,7 @@ function status() {
   el.className = !feedTime ? (feedError ? 'bad' : '') : feedError || age > 90 ? 'old' : '';
   const when = age < 90 ? `${Math.max(0, age)}s ago` : `${Math.round(age / 60)} min ago`;
   el.title = feedError || `${buses.size.toLocaleString()} buses`;
-  el.lastElementChild.textContent = !feedTime ? feedError || 'Loading buses' : `${demo ? 'Demo' : feedError ? 'Delayed' : 'Live'} ${when}`;
+  el.lastElementChild.textContent = !feedTime ? feedError || 'Loading every bus, about 15 sec' : `${demo ? 'Demo' : feedError ? 'Delayed' : 'Live'} ${when}`;
   $('#clock').textContent = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
 }
 const loadRoutes = () => api('routes').then(d => { routes = d.routes; }).catch(() => {});
