@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NYC Buses Live in 3D</title>
+<meta name="description" content="Watch New York City buses move on a 3D map, find buses near you and see arrival times.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css">
+<style>
+:root{--bg:#fff;--ink:#0d1b36;--soft:#55617a;--line:#dde3ec;--tint:#eef2f8;--blue:#1450b8;--gold:#f5b400;--red:#b3261e;--green:#1a7a45;--map:#c9c3b9;color-scheme:light}
+[data-theme=dark]{--bg:#0f1830;--ink:#eef2fa;--soft:#a3aec6;--line:#26324f;--tint:#1a2542;--blue:#8db4ff;--gold:#ffc42e;--red:#ff9d94;--green:#7cd6a0;--map:#0a1020;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;font:400 15px/1.4 Overpass,system-ui,sans-serif;color:var(--ink);background:var(--map)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0;text-align:left}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+#map{position:fixed;inset:0}
+#labels{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
+#panel{position:fixed;z-index:3;top:12px;left:12px;bottom:12px;width:368px;background:var(--bg);border-radius:14px;box-shadow:0 6px 28px #0a183040;display:flex;flex-direction:column;overflow:hidden}
+#grip{display:none}
+header{padding:16px 16px 12px;border-bottom:1px solid var(--line)}
+h1{font-size:21px;font-weight:800;line-height:1.2;margin:0 0 10px;letter-spacing:-.01em}
+h2{font-size:15px;font-weight:800;margin:18px 0 6px}
+h2:first-child{margin-top:2px}
+p{margin:0 0 10px}
+#q{width:100%;height:44px;border:2px solid var(--line);border-radius:10px;background:var(--bg);padding:0 12px;font-size:16px}
+#q:focus{border-color:var(--blue);outline:0}
+.row{display:flex;gap:8px;margin-top:8px}
+.btn{min-height:42px;padding:0 14px;border-radius:10px;font-weight:600;background:var(--tint);display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.btn.main{background:var(--gold);color:#1a1400;flex:1}
+.btn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+select{flex:1;min-width:0;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 8px}
+nav{display:flex;gap:18px;padding:0 16px;border-bottom:1px solid var(--line)}
+nav button{padding:11px 0 9px;font-weight:600;color:var(--soft);border-bottom:3px solid transparent}
+nav button[aria-selected=true]{color:var(--ink);border-color:var(--gold)}
+#body{flex:1;overflow-y:auto;padding:14px 16px 20px;overscroll-behavior:contain}
+#bar{position:fixed;z-index:2;top:12px;left:calc(50% + 160px);transform:translateX(-50%);height:46px;display:flex;align-items:center;gap:14px;padding:0 16px 0 5px;background:var(--bg);border-radius:12px;box-shadow:0 3px 12px #0a183038;white-space:nowrap;font-variant-numeric:tabular-nums}
+#bar .btn{min-height:36px;background:var(--ink);color:var(--bg);font-size:14px}
+#status{font-size:13px;color:var(--soft);display:flex;gap:7px;align-items:center;min-width:0}
+#status span{overflow:hidden;text-overflow:ellipsis}
+.line{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin:4px 0 14px}
+.line::before{content:"";position:absolute;left:4px;right:0;top:6px;height:4px;border-radius:2px;background:var(--c)}
+.line button{position:relative;padding-top:21px;font-size:13px;line-height:1.25;font-weight:600;overflow-wrap:anywhere;align-self:start}
+.line button::before{content:"";position:absolute;top:0;left:0;width:10px;height:10px;border-radius:50%;border:3px solid var(--c);background:var(--bg)}
+.line button:first-child::before{background:var(--c)}
+.line small{display:block;color:var(--soft);font-weight:400;font-size:13px;margin-top:2px}
+#status i{width:9px;height:9px;border-radius:50%;background:var(--green);flex:none}
+#status.old i{background:var(--gold)}#status.bad i{background:var(--red)}
+#demo{background:var(--gold);color:#1a1400;padding:9px 16px;font-size:13px;font-weight:600}
+[hidden]{display:none!important}
+.item{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:center;width:100%;padding:10px 0;border-bottom:1px solid var(--line)}
+.item b{font-weight:600}
+.item small{color:var(--soft);font-size:13px;display:block}
+.item .end{text-align:right;font-weight:800;font-size:16px;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;min-width:46px;text-align:center;padding:4px 7px 2px;border-radius:6px;font-weight:800;font-size:13px;line-height:1.35;color:#fff;background:#1450b8}
+.tag.select{background:#08708f}.tag.express{background:#1a7a45}.tag.stop{background:var(--tint);color:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
+.sign{background:#0b0d10;color:#ffb52b;border-radius:10px;padding:14px 14px 11px;margin:10px 0 12px;font-weight:800;font-size:20px;line-height:1.2;letter-spacing:.03em;text-transform:uppercase;overflow-wrap:anywhere}
+.sign span{display:block;font-size:13px;font-weight:600;letter-spacing:.02em;margin-top:4px;color:#e9d3a4;text-transform:none}
+dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0 0 12px}
+dt{color:var(--soft)}dd{margin:0;text-align:right;font-weight:600}
+.late{color:var(--red)}.ok{color:var(--green)}
+.note{background:var(--tint);border-radius:10px;padding:11px 12px;margin:0 0 10px;font-size:14px}
+.note p:last-child{margin:0}
+details{border-bottom:1px solid var(--line);padding:10px 0}
+summary{cursor:pointer;font-weight:600}
+details p{margin:8px 0 0;font-size:14px;color:var(--soft);white-space:pre-line}
+.back{font-weight:600;color:var(--blue);padding:4px 0}
+#tools{position:fixed;z-index:2;top:12px;right:12px;display:flex;flex-direction:column;gap:8px}
+#tools button{width:46px;height:46px;border-radius:12px;background:var(--bg);box-shadow:0 3px 12px #0a183038;font-weight:800;font-size:14px;display:grid;place-items:center}
+#tools button[aria-pressed=true]{background:var(--gold);color:#1a1400}
+#tools svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.pin{width:20px;height:20px;border-radius:50%;background:var(--gold);border:4px solid #0d1b36;box-shadow:0 0 0 3px #fff}
+@media(max-width:720px){
+#panel{top:auto;left:0;right:0;bottom:0;width:auto;height:54dvh;border-radius:18px 18px 0 0;transition:height .25s}
+#panel.low{height:auto}
+#grip{display:block;width:100%;height:24px;flex:none}
+#grip::after{content:"";display:block;width:44px;height:5px;border-radius:3px;background:var(--line);margin:auto}
+header{padding:4px 16px 10px}#demo:not([hidden])+header{padding-top:12px}h1{display:none}
+#bar{left:12px;right:70px;transform:none;gap:10px;padding-right:10px}#bar .btn{padding:0 11px}
+#panel.one{height:auto;max-height:54dvh}#panel.one header,#panel.one #demo{display:none}#panel.one #body{padding-top:0}#panel.one .sign{font-size:17px;padding:11px 12px 8px;margin:6px 0 10px}
+#panel.low.one #body{display:block;max-height:142px;overflow:hidden}
+#panel.low nav,#panel.low #body,#panel.low .filters{display:none}
+.maplibregl-ctrl-bottom-right{bottom:54dvh!important}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="map" aria-label="3D map of New York City buses"></div>
+<canvas id="labels" aria-hidden="true"></canvas>
+<div id="tools">
+  <button data-act="locate" aria-label="Show my location" title="My location"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+  <button data-act="tilt" id="tilt" aria-label="3D view" aria-pressed="true" title="Switch between 3D and flat">3D</button>
+  <button data-act="theme" aria-label="Switch light or dark" title="Light or dark"><svg viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.500 10.500z"/></svg></button>
+  <button data-act="north" id="north" aria-label="Point north" title="Point north"><svg viewBox="0 0 24 24"><path d="M12 3l5 9H7z" fill="currentColor"/><path d="M7 12l5 9 5-9"/></svg></button>
+  <button data-act="home" aria-label="Show the whole city" title="Whole city"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</div>
+<div id="bar"><button class="btn" data-act="locate">Near me</button><b id="clock"></b><div id="status" role="status"><i></i><span>Loading</span></div></div>
+<section id="panel" aria-label="Bus finder">
+  <button id="grip" data-act="grip" aria-label="Expand or shrink panel"></button>
+  <div id="demo" hidden></div>
+  <header>
+    <h1>NYC Buses Live in 3D</h1>
+    <input id="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Route, address, stop or bus number" aria-label="Search route, address, stop or bus number">
+    <div class="row"><button class="btn main" data-act="locate">Find buses near me</button></div>
+    <div class="row filters">
+      <select id="boro" aria-label="Borough"><option value="">All boroughs</option><option value="M">Manhattan</option><option value="B">Brooklyn</option><option value="Q">Queens</option><option value="BX">Bronx</option><option value="S">Staten Island</option></select>
+      <select id="kind" aria-label="Service type"><option value="">All service</option><option value="local">Local</option><option value="select">Select (SBS)</option><option value="express">Express</option></select>
+    </div>
+  </header>
+  <nav role="tablist">
+    <button role="tab" data-tab="near" aria-selected="true">Nearby</button>
+    <button role="tab" data-tab="saved" aria-selected="false">Saved</button>
+    <button role="tab" data-tab="alerts" aria-selected="false">Alerts</button>
+  </nav>
+  <div id="body"></div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
+<script>
+'use strict';
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('nycbus.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('nycbus.' + k, JSON.stringify(v)); } catch {} }
+};
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const mx = lon => (lon + 180) / 360;
+const my = lat => (1 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) / Math.PI) / 2;
+const lonOf = x => x * 360 - 180;
+const latOf = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180 / Math.PI;
+const UNIT = 1 / (40075016.686 * Math.cos(40.73 * Math.PI / 180)); // map units per metre in NYC
+const RAD = Math.PI / 180;
+const metres = (a, b) => Math.hypot(mx(a.lon) - mx(b.lon), my(a.lat) - my(b.lat)) / UNIT;
+const walkMin = m => Math.max(1, Math.ceil(m * 1.25 / 80)); // street detour, 80 m a minute
+const distText = m => m < 160 ? Math.round(m * 3.281 / 10) * 10 + ' ft' : (m / 1609.34).toFixed(1) + ' mi';
+const norm = s => String(s).toUpperCase().replace(/[\s-]/g, '').replace('SBS', '+');
+const shortRoute = id => String(id).replace(/^.*_/, '').replace(/\+$/, '-SBS');
+const kindOf = n => /\+|SBS/i.test(n) ? 'select' : /^(BXM|BM|QM|SIM|X)\d/i.test(n) ? 'express' : 'local';
+const boroOf = n => /^BX/i.test(n) ? 'BX' : /^(BM|B)\d/i.test(n) ? 'B' : /^(QM|Q)\d/i.test(n) ? 'Q' : /^(SIM|S)\d/i.test(n) ? 'S' : /^M\d/i.test(n) ? 'M' : '';
+const tag = n => `<span class="tag ${kindOf(n)}">${esc(n)}</span>`;
+const LIVE_POLL = 32000;
+const calm = matchMedia('(prefers-reduced-motion:reduce)');
+const CITY = { center: [-73.94, 40.725], zoom: 11.2, pitch: 50, bearing: -12 };
+
+/* ---------- state ---------- */
+let POLL = LIVE_POLL, ride = false;
+const calls = new Map(), buses = new Map(), routeGeo = new Map(), stopsById = new Map(), stopCells = new Map();
+let routes = [], alerts = [], feedTime = 0, feedError = '', demo = false;
+let place = null, placeMarker = null, follow = null, tab = 'near';
+let view = { name: 'home' }, history_ = [], arrivals = new Map();
+let saved = store.get('saved', []);
+let theme = store.get('theme', matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light');
+document.documentElement.dataset.theme = theme;
+
+/* ---------- data ---------- */
+class FeedError extends Error { constructor(slug, msg) { super(msg); this.slug = slug; } }
+async function api(action, params = {}) {
+  if (demo) return demoApi(action, params);
+  let res, data;
+  try { res = await fetch('/api/bus?' + new URLSearchParams({ action, ...params })); }
+  catch { throw new FeedError('offline', 'No connection to the bus server.'); }
+  try { data = await res.json(); }
+  catch { throw new FeedError('no_api', 'The bus backend did not answer.'); }
+  if (data.error) throw new FeedError(data.error, data.message);
+  return data;
+}
+function startDemo(why) {
+  demo = true; POLL = 5000;
+  $('#demo').hidden = false;
+  $('#demo').textContent = 'Demo: these buses are made up. ' + why;
+}
+
+/* ---------- demo feed (made-up buses on rough versions of real routes) ---------- */
+const DEMO = [
+  ['MTA NYCT_M15+', 'M15-SBS', 'East Harlem', 'South Ferry', [[-73.9305,40.8036],[-73.9897,40.7232],[-73.9925,40.7135],[-74.0030,40.7075],[-74.0128,40.7018]], 9],
+  ['MTA NYCT_M34+', 'M34-SBS', 'Javits Center', 'FDR Drive', [[-74.0060,40.7575],[-73.9715,40.7440]], 5],
+  ['MTA NYCT_B63', 'B63', 'Pier 6', 'Bay Ridge', [[-73.9787,40.6838],[-73.9885,40.6690],[-74.0035,40.6545],[-74.0190,40.6385],[-74.0283,40.6165]], 8],
+  ['MTA NYCT_Q44+', 'Q44-SBS', 'Bronx Zoo', 'Jamaica', [[-73.8800,40.8400],[-73.8295,40.8000],[-73.8300,40.7596],[-73.8265,40.7375],[-73.8215,40.7180],[-73.8105,40.7095],[-73.7905,40.7050]], 10],
+  ['MTA NYCT_BX12+', 'BX12-SBS', 'Inwood', 'Bay Plaza', [[-73.9197,40.8678],[-73.8905,40.8615],[-73.8570,40.8570],[-73.8290,40.8660]], 7],
+  ['MTA NYCT_S79+', 'S79-SBS', 'Staten Island Mall', 'Bay Ridge', [[-74.1655,40.5815],[-74.1000,40.5760],[-74.0450,40.6065],[-74.0283,40.6225]], 6],
+  ['MTA NYCT_X27', 'X27', 'Midtown', 'Bay Ridge', [[-73.9780,40.7560],[-73.9900,40.7420],[-74.0140,40.7050],[-74.0150,40.6450],[-74.0283,40.6225]], 5]
+].map(([id, n, a, b, pts, count]) => {
+  const path = makePath(pts.map(p => [mx(p[0]), my(p[1])]));
+  const len = path.len / UNIT, k = Math.max(4, Math.round(len / 450)), num = n.charCodeAt(0) * 7 + n.length + pts.length;
+  const stops = Array.from({ length: k + 1 }, (_, i) => {
+    const p = along(path, path.len * i / k);
+    return { id: `MTA_${900000 + num * 100 + i}`, code: String(900000 + num * 100 + i), name: `${n} demo stop ${i + 1}`, lat: latOf(p[1]), lon: lonOf(p[0]), dir: '', routes: [id], s: len * i / k };
+  });
+  return { id, n, a, b, pts, count, path, len, stops };
+});
+function demoBuses() {
+  const now = Date.now() / 1000, out = [];
+  DEMO.forEach((r, ri) => {
+    for (let i = 0; i < r.count; i++) {
+      const loop = r.len * 2, u = (now * 6 + loop * i / r.count + ri * 733) % loop, out_ = u < r.len, s = out_ ? u : loop - u;
+      const p = along(r.path, s * UNIT), next = out_ ? r.stops.find(x => x.s > s) : r.stops.findLast(x => x.s < s);
+      const gap = next ? Math.abs(next.s - s) : 0, eta = Math.round(now + gap / 6);
+      out.push({ id: `MTA NYCT_${1000 + ri * 100 + i}`, r: r.id, n: r.n, d: out_ ? r.b : r.a, dir: out_ ? '1' : '0', lat: latOf(p[1]), lon: lonOf(p[0]),
+        h: (p[2] + (out_ ? 0 : 180)) % 360, p: 'moving', o: null, pc: (i * 11 + ri * 5) % 48, cap: 85, ns: next?.name, nid: next?.id,
+        m: Math.round(gap), near: gap < 150 ? 'approaching' : distText(gap) + ' away', eta, late: (i * 97 % 420) - 60, at: Math.round(now), s, out: out_ });
+    }
+  });
+  return out;
+}
+function demoApi(action, q) {
+  const all = DEMO.flatMap(r => r.stops), t = Math.round(Date.now() / 1000);
+  switch (action) {
+    case 'vehicles': return { t, buses: demoBuses(), alerts: [{ id: 'demo', title: 'Demo alert: Q44-SBS detour', body: 'Real MTA service alerts will show here once your key is added.', routes: ['MTA NYCT_Q44+'] }] };
+    case 'routes': return { routes: DEMO.map(r => ({ id: r.id, n: r.n, long: `${r.a} - ${r.b}` })) };
+    case 'route': { const r = DEMO.find(x => x.id === q.id); return { id: r.id, raw: r.pts, stops: r.stops, dirs: [{ id: '1', name: 'To ' + r.b, stops: r.stops.map(s => s.id) }, { id: '0', name: 'To ' + r.a, stops: r.stops.map(s => s.id).reverse() }] }; }
+    case 'stops': return { stops: all.filter(s => Math.abs(s.lat - q.lat) < .012 && Math.abs(s.lon - q.lon) < .015) };
+    case 'stop': { const s = all.find(x => x.id === q.stop || x.code === q.stop); if (!s) throw new FeedError('not_found', 'No demo stop has that number.'); return { stop: s }; }
+    case 'bus': {
+      const b = demoBuses().find(x => x.id === q.id), rt = b && DEMO.find(x => x.id === b.r); if (!b) return { calls: [] };
+      const next = b.out ? rt.stops.filter(x => x.s > b.s) : rt.stops.filter(x => x.s < b.s).reverse();
+      return { calls: next.slice(0, 4).map(x => ({ id: x.id, n: x.name, m: Math.round(Math.abs(x.s - b.s)), eta: Math.round(t + Math.abs(x.s - b.s) / 6) })) };
+    }
+    case 'arrivals': {
+      const s = all.find(x => x.id === q.stop), rows = s ? demoBuses().filter(b => b.r === s.routes[0]).map(b => ({ ...b, gap: b.out ? s.s - b.s : b.s - s.s })).filter(b => b.gap > 0) : [];
+      return { t, arrivals: rows.map(b => ({ ...b, eta: Math.round(t + b.gap / 6), away: Math.floor(b.gap / 450) })), alerts: [] };
+    }
+  }
+}
+
+/* ---------- paths and motion ---------- */
+function makePath(pts) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  return { pts, cum, len: cum[cum.length - 1] };
+}
+function along(path, s) { // -> [x, y, compass heading]
+  const { pts, cum } = path;
+  let lo = 0, hi = pts.length - 2;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= s) lo = m; else hi = m - 1; }
+  const a = pts[lo], b = pts[lo + 1] || a, seg = (cum[lo + 1] ?? cum[lo]) - cum[lo], f = seg ? clamp((s - cum[lo]) / seg, 0, 1) : 0;
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, (Math.atan2(b[0] - a[0], a[1] - b[1]) / RAD + 360) % 360];
+}
+function snap(path, x, y) {
+  let best = { d: Infinity, s: 0 };
+  for (let i = 0; i < path.pts.length - 1; i++) {
+    const [ax, ay] = path.pts[i], [bx, by] = path.pts[i + 1], dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+    const f = l ? clamp(((x - ax) * dx + (y - ay) * dy) / l, 0, 1) : 0, d = Math.hypot(ax + dx * f - x, ay + dy * f - y);
+    if (d < best.d) best = { d, s: path.cum[i] + Math.sqrt(l) * f };
+  }
+  return best;
+}
+// Path a bus takes between two reports: along its route when we know the shape, else a straight line.
+function pathBetween(routeId, a, b) {
+  const straight = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  for (const line of routeGeo.get(routeId)?.lines || []) {
+    const p = snap(line, a[0], a[1]), q = snap(line, b[0], b[1]), run = Math.abs(q.s - p.s);
+    if (p.d > 45 * UNIT || q.d > 45 * UNIT || run > straight * 2 + 40 * UNIT) continue;
+    const lo = Math.min(p.s, q.s), hi = Math.max(p.s, q.s), mid = line.pts.filter((_, i) => line.cum[i] > lo && line.cum[i] < hi);
+    if (q.s < p.s) mid.reverse();
+    return makePath([a, ...mid, b]);
+  }
+  return makePath([a, b]);
+}
+function position(b, now) {
+  if (!b.path.len) return b.now = [b.path.pts[0][0], b.path.pts[0][1], b.h ?? 0];
+  const f = clamp((now - b.t0) / b.dur, 0, 1), p = along(b.path, b.path.len * f);
+  if (b.path.len < 8 * UNIT) p[2] = b.h ?? p[2]; // GPS jitter, keep reported heading
+  const prev = b.now?.[2] ?? p[2], turn = ((p[2] - prev + 540) % 360) - 180;
+  p[2] = (prev + turn * .18 + 360) % 360;
+  return b.now = p;
+}
+function applyVehicles(list) {
+  const now = performance.now(), seen = new Set();
+  for (const v of list) {
+    seen.add(v.id);
+    const to = [mx(v.lon), my(v.lat)], old = buses.get(v.id);
+    const from = old ? position(old, now).slice(0, 2) : v.was ? [mx(v.was[0]), my(v.was[1])] : to;
+    const jump = Math.hypot(to[0] - from[0], to[1] - from[1]) > 1500 * UNIT;
+    v.path = !jump ? pathBetween(v.r, from, to) : makePath([to, to]);
+    v.dur = POLL;
+    v.t0 = now; v.now = old && !jump ? old.now : [...(jump ? to : from), v.h ?? 0];
+    v.kind = kindOf(v.n); v.boro = boroOf(v.n);
+    buses.set(v.id, v);
+  }
+  for (const id of buses.keys()) if (!seen.has(id)) buses.delete(id);
+}
+// Distance to the next stop, counting down as the bus glides.
+const toStop = b => b.m == null ? null : b.m + b.path.len * (1 - clamp((performance.now() - b.t0) / b.dur, 0, 1)) / UNIT;
+const shown = b => {
+  if (view.name === 'route') return b.r === view.id;
+  if (view.name === 'bus') return b.r === view.route;
+  const boro = $('#boro').value, kind = $('#kind').value;
+  return (!boro || b.boro === boro) && (!kind || b.kind === kind);
+};
+
+/* ---------- 3D buses (one instanced draw for the whole fleet) ---------- */
+function busMesh() {
+  const v = [];
+  const tri = (a, b, d, n, c, tint) => [a, b, d].forEach(p => v.push(...p, ...n, ...c, tint));
+  const box = (x0, x1, y0, y1, z0, z1, c, tint = 0) => {
+    const p = [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
+    [[4,5,6,7,0,0,1],[0,1,5,4,0,-1,0],[3,2,6,7,0,1,0],[1,2,6,5,1,0,0],[0,3,7,4,-1,0,0]].forEach(([a,b,d,e,...n]) => { tri(p[a], p[b], p[d], n, c, tint); tri(p[a], p[d], p[e], n, c, tint); });
+  };
+  const dark = [.06,.07,.10], glass = [.15,.20,.28], gold = [.97,.72,.05], white = [.93,.95,.97], paint = [1,1,1];
+  // Body shell: a cross-section with rounded shoulders, pushed along the length of the bus.
+  const shape = [[-1.3,.36,paint],[-1.3,1.42,glass],[-1.24,2.52,paint],[-1.16,2.86,paint],[-.92,3.06,paint],[.92,3.06,paint],[1.16,2.86,paint],[1.24,2.52,glass],[1.3,1.42,paint],[1.3,.36,paint]];
+  for (const [x0, x1, front] of [[-6, 4.9, 0], [4.9, 6, 1]]) {
+    for (let i = 0; i < shape.length - 1; i++) {
+      const [ya, za, c] = shape[i], [yb, zb] = shape[i + 1], l = Math.hypot(yb - ya, zb - za), n = [0, -(zb - za) / l, (yb - ya) / l];
+      const q = [[x0,ya,za],[x1,ya,za],[x1,yb,zb],[x0,yb,zb]], col = c === glass ? glass : front ? gold : paint, t = col === paint ? 1 : 0;
+      tri(q[0], q[1], q[2], n, col, t); tri(q[0], q[2], q[3], n, col, t);
+    }
+  }
+  for (const [x, nx, c, t] of [[-6, -1, paint, 1], [6, 1, gold, 0]]) for (let i = 1; i < shape.length - 1; i++)
+    tri([x, shape[0][0], shape[0][1]], [x, shape[i][0], shape[i][1]], [x, shape[i + 1][0], shape[i + 1][1]], [nx, 0, 0], c, t);
+  for (const x of [-5.7,-4.1,-2.5,-.9,.7,2.3,3.9,5.6]) for (const y of [-1.31, 1.21]) box(x - .07, x + .07, y, y + .1, 1.42, 2.5, x > 5 ? gold : paint, x > 5 ? 0 : 1);
+  box(6, 6.05, -1.12, 1.12, 1.3, 2.42, glass);                       // windshield
+  box(6, 6.07, -.95, .95, 2.52, 2.82, dark); box(6.07, 6.09, -.8, .8, 2.6, 2.75, [1,.62,.1]); // sign
+  for (const y of [-1.08, .76]) { box(6, 6.07, y, y + .32, .72, .92, [1,.98,.86]); box(-6.06, -6, y, y + .32, .8, 1.05, [.85,.1,.08]); }
+  box(-6.04, -6, -.95, .95, 1.6, 2.35, glass);
+  for (const x of [-.8, 4.2]) { box(x, x + 1.15, 1.29, 1.34, .45, 2.45, glass); box(x + .53, x + .62, 1.3, 1.36, .45, 2.45, paint, 1); } // doors
+  for (const y of [-1.62, 1.42]) box(5.7, 5.9, y, y + .2, 1.75, 2.25, dark);                                                             // mirrors
+  for (const x of [-3.5, 3.05]) for (const y of [-1.36, 1.06]) {
+    const k = 10, o = y < 0 ? y : y + .3, ny = Math.sign(y);
+    for (let i = 0; i < k; i++) {
+      const a = i / k * 2 * Math.PI, b = (i + 1) / k * 2 * Math.PI, P = (t, yy, r = .5) => [x + Math.cos(t) * r, yy, .5 + Math.sin(t) * r];
+      tri([x, o, .5], P(a, o), P(b, o), [0, ny, 0], dark, 0);
+      tri([x, o + ny * .01, .5], P(a, o + ny * .01, .24), P(b, o + ny * .01, .24), [0, ny, 0], [.6,.63,.67], 0);
+    }
+  }
+  box(-5, -2.6, -.85, .85, 3.04, 3.34, white); box(-1.2, .2, -.6, .6, 3.04, 3.2, white); box(2.2, 3, -.4, .4, 3.04, 3.16, white);
+  const solid = v.length / 10; // last six points: soft shadow on the road
+  const S = [[-7,-2.2,.02],[7,-2.2,.02],[7,2.2,.02],[-7,2.2,.02]];
+  tri(S[0], S[1], S[2], [0,0,1], dark, 2); tri(S[0], S[2], S[3], [0,0,1], dark, 2);
+  return { data: new Float32Array(v), solid };
+}
+const HEX = { local: '#1450b8', select: '#08708f', express: '#1a7a45' };
+const COLORS = { local: [.08,.34,.80], select: [.05,.56,.72], express: [.10,.52,.30] };
+const lengthPx = z => z < 10 ? 7 : z < 13 ? 7 + (z - 10) * 5 : z < 16 ? 22 + (z - 13) * 7 : 43;
+const metresPerPx = z => 1 / (UNIT * 512 * 2 ** z);
+const busScale = z => Math.max(1, lengthPx(z) * metresPerPx(z) / 12);
+const busLayer = {
+  id: 'buses-3d', type: 'custom', renderingMode: '3d',
+  onAdd(m, gl) {
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); return s; };
+    const p = this.prog = gl.createProgram();
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 pos; layout(location=1) in vec3 nrm; layout(location=2) in vec4 col;
+      layout(location=3) in vec4 inst; layout(location=4) in vec4 paint;
+      uniform mat4 m; uniform float s; out vec3 c; out vec3 e;
+      vec2 turn(vec2 v){ return v.x*vec2(inst.z,-inst.w)+v.y*vec2(inst.w,inst.z); }
+      void main(){
+        vec3 n=vec3(turn(nrm.xy),nrm.z);
+        float light=.62+.42*max(0.,dot(n,normalize(vec3(-.45,.55,.8))));
+        c=mix(col.rgb,paint.rgb,min(col.a,1.))*light;
+        e=vec3(pos.x/7.,pos.y/2.2,step(1.5,col.a));
+        vec2 at=pos.xy+vec2(e.z*-.5,1.7+e.z*.35);   // keep to the right of the street
+        gl_Position=m*vec4(inst.xy+turn(at)*s,pos.z*s,1.);
+      }`));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es
+      precision mediump float; in vec3 c; in vec3 e; out vec4 o;
+      void main(){ vec2 f=smoothstep(1.,.72,abs(e.xy)); o=e.z>.5?vec4(0.,0.,0.,.42*f.x*f.y):vec4(c,1.); }`));
+    gl.linkProgram(p);
+    this.um = gl.getUniformLocation(p, 'm'); this.us = gl.getUniformLocation(p, 's');
+    const mesh = busMesh(); this.solid = mesh.solid;
+    this.vao = gl.createVertexArray(); gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, mesh.data, gl.STATIC_DRAW);
+    [[0, 3, 0], [1, 3, 12], [2, 4, 24]].forEach(([i, n, o]) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 40, o); });
+    this.ibuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.ibuf);
+    [[3, 0], [4, 16]].forEach(([i, o]) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, o); gl.vertexAttribDivisor(i, 1); });
+    gl.bindVertexArray(null);
+  },
+  render(gl, args) {
+    const now = performance.now(), c = map.getCenter(), cx = mx(c.lng), cy = my(c.lat), data = [];
+    for (const b of buses.values()) {
+      const p = position(b, now);
+      if (!shown(b)) continue;
+      const a = p[2] * RAD, col = COLORS[b.kind], sel = view.name === 'bus' && view.id === b.id ? 1 : 0;
+      data.push(p[0] - cx, p[1] - cy, Math.sin(a), Math.cos(a), col[0], col[1], col[2], sel);
+    }
+    this.drawn = data.length / 8;
+    if (!data.length) return;
+    // Shift the matrix to the map centre in 64-bit maths, so buses do not jitter at street level.
+    const m = Array.from(args.defaultProjectionData.mainMatrix), out = new Float32Array(m);
+    for (let i = 0; i < 4; i++) out[12 + i] = m[i] * cx + m[4 + i] * cy + m[12 + i];
+    gl.useProgram(this.prog);
+    gl.uniformMatrix4fv(this.um, false, out);
+    gl.uniform1f(this.us, UNIT * busScale(map.getZoom()));
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.ibuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+    gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); // draw over buildings, so a bus is never hidden
+    gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArraysInstanced(gl.TRIANGLES, this.solid, 6, this.drawn);
+    gl.depthMask(true); gl.disable(gl.BLEND);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, this.solid, this.drawn);
+    gl.bindVertexArray(null);
+  }
+};
+
+/* ---------- map ---------- */
+let map;
+const PALETTE = {
+  light: { land: '#c9c3b9', green: '#b0b79b', water: '#8fa3b1', road: '#e4e0d8', edge: '#b3aca1', text: '#2a2a2e', halo: '#e9e5dd', low: '#bdb6ab', high: '#d8d2c8', street: '#41464f', sky: '#a9bccb', haze: '#d9d6cf' },
+  dark: { land: '#141a28', green: '#18251f', water: '#0b2236', road: '#2b3346', edge: '#10141f', text: '#c9d2e4', halo: '#0b0f18', low: '#232b3d', high: '#34405a', street: '#4a5267', sky: '#0b1120', haze: '#1a2233' }
+};
+// Repaint the free street map as a plain clay-model city, so the buses are the colour.
+function repaint(s) {
+  const c = PALETTE[theme];
+  s.layers = s.layers.filter(l => !/^(raster|fill-extrusion|hillshade)$/.test(l.type) && l['source-layer'] !== 'poi' && !/shield|oneway|pattern|hatching/.test(l.id) && !l.paint?.['fill-pattern']);
+  for (const l of s.layers) {
+    const k = l['source-layer'] || '', p = l.paint = l.paint || {};
+    if (l.type === 'background') l.paint = { 'background-color': c.land };
+    else if (l.type === 'fill') { p['fill-color'] = k === 'water' ? c.water : k === 'building' ? c.low : /transportation/.test(k) ? c.road : /park|landcover/.test(k) || /park|grass|cemetery|pitch/.test(l.id) ? c.green : c.land; delete p['fill-outline-color']; }
+    else if (l.type === 'line') p['line-color'] = /water/.test(k) ? c.water : /casing/.test(l.id) || k === 'boundary' ? c.edge : c.road;
+    else if (l.type === 'symbol') { p['text-color'] = c.text; p['text-halo-color'] = c.halo; }
+  }
+  s.sky = { 'sky-color': c.sky, 'horizon-color': c.haze, 'fog-color': c.haze, 'sky-horizon-blend': .7, 'horizon-fog-blend': .6, 'fog-ground-blend': .75 };
+  s.light = { anchor: 'map', position: [1.3, 215, 40], color: '#fff', intensity: .38 };
+  return s;
+}
+let baseStyle;
+async function mapStyle() {
+  try {
+    if (!baseStyle) {
+      const res = await fetch('https://tiles.openfreemap.org/styles/liberty', { signal: AbortSignal.timeout(9000) });
+      if (!res.ok) throw 0;
+      baseStyle = await res.text();
+    }
+    return repaint(JSON.parse(baseStyle));
+  } catch {
+    notice('The street map could not load, so buses are shown on a plain background.');
+    return repaint({ version: 8, sources: {}, layers: [{ id: 'bg', type: 'background' }] });
+  }
+}
+const lineData = () => {
+  const id = view.name === 'route' ? view.id : view.name === 'bus' ? view.route : null, g = id && routeGeo.get(id);
+  return { type: 'FeatureCollection', features: (g?.lines || []).map(l => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: l.pts.map(p => [lonOf(p[0]), latOf(p[1])]) } })) };
+};
+const stopData = () => {
+  const id = view.name === 'route' ? view.id : view.name === 'bus' ? view.route : null;
+  const list = id ? (routeGeo.get(id)?.stops || []) : map.getZoom() >= 14.3 ? [...stopsById.values()] : [];
+  if (view.name === 'stop' && stopsById.has(view.id) && !list.length) list.push(stopsById.get(view.id));
+  return { type: 'FeatureCollection', features: list.map(s => ({ type: 'Feature', properties: { id: s.id, on: view.name === 'stop' && view.id === s.id }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })) };
+};
+// Line width in real metres once zoomed in, never thinner than `min` pixels.
+const wide = (m, min) => ['interpolate', ['exponential', 2], ['zoom'], 10, min, 15, min + 1, 20, m / metresPerPx(20)];
+function addLayers() {
+  const c = PALETTE[theme], round = { 'line-cap': 'round', 'line-join': 'round' };
+  const under = map.getStyle().layers.find(l => l.type === 'symbol')?.id; // street names stay on top
+  map.addSource('line', { type: 'geojson', data: lineData() });
+  map.addLayer({ id: 'line-edge', type: 'line', source: 'line', layout: round, paint: { 'line-color': '#fff', 'line-width': wide(13, 6) } }, under);
+  map.addLayer({ id: 'line', type: 'line', source: 'line', layout: round, paint: { 'line-color': ['interpolate', ['linear'], ['zoom'], 14, '#f5b400', 15.5, c.street], 'line-width': wide(12, 4) } }, under);
+  map.addLayer({ id: 'line-mid', type: 'line', source: 'line', minzoom: 15.5, paint: { 'line-color': '#f5b400', 'line-width': wide(.35, .5), 'line-dasharray': [12, 10] } }, under);
+  map.addSource('stops', { type: 'geojson', data: stopData() });
+  map.addLayer({ id: 'stops', type: 'circle', source: 'stops', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 2, 15, ['case', ['get', 'on'], 10, 6]], 'circle-color': ['case', ['get', 'on'], '#f5b400', '#fff'], 'circle-stroke-color': '#0d1b36', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 1, 15, 2.5] } }, under);
+  if (map.getSource('openmaptiles')) map.addLayer({
+    id: 'towers', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 13.5, filter: ['!', ['has', 'hide_3d']],
+    paint: { 'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 8], 0, c.low, 120, c.high], 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-opacity': ride ? .25 : .72 }
+  }, under);
+  map.addLayer(busLayer, under);
+}
+const setRide = on => { ride = on; if (map?.getLayer('towers')) map.setPaintProperty('towers', 'fill-extrusion-opacity', on ? .25 : .72); };
+function redraw() { map?.getSource('line')?.setData(lineData()); map?.getSource('stops')?.setData(stopData()); map?.triggerRepaint(); }
+const small = () => innerWidth <= 720;
+const padding = () => small() ? { top: 20, left: 0, right: 0, bottom: $('#panel').offsetHeight } : { top: 0, left: 392, right: 0, bottom: 0 };
+const flyTo = (lon, lat, zoom) => map?.easeTo({ center: [lon, lat], zoom: Math.max(zoom, map.getZoom()), padding: padding(), duration: calm.matches ? 0 : 1100 });
+
+const lc = $('#labels'), lx = lc.getContext('2d');
+let onScreen = [];
+function drawLabels() {
+  const w = innerWidth, h = innerHeight, d = Math.min(2, devicePixelRatio || 1), z = map.getZoom();
+  if (lc.width !== w * d || lc.height !== h * d) { lc.width = w * d; lc.height = h * d; }
+  lx.setTransform(d, 0, 0, d, 0, 0); lx.clearRect(0, 0, w, h);
+  onScreen = [];
+  const bounds = map.getBounds(), solo = view.name === 'route' || view.name === 'bus';
+  const x0 = mx(bounds.getWest()), x1 = mx(bounds.getEast()), y0 = my(bounds.getNorth()), y1 = my(bounds.getSouth());
+  for (const b of buses.values()) {
+    const p = b.now;
+    if (!p || p[0] < x0 || p[0] > x1 || p[1] < y0 || p[1] > y1 || !shown(b)) continue;
+    const q = map.project([lonOf(p[0]), latOf(p[1])]);
+    onScreen.push({ b, x: q.x, y: q.y, sel: view.name === 'bus' && view.id === b.id });
+  }
+  if (z < 13.2 && !solo) return;
+  lx.textBaseline = 'middle';
+  const used = [], lift = 10 + Math.max(lengthPx(z), 12 / metresPerPx(z)) * .42, light = theme !== 'dark';
+  for (const o of [...onScreen].sort((a, b) => b.sel - a.sel || b.y - a.y).slice(0, 260)) {
+    const b = o.b, m = toStop(b), more = b.ns && (o.sel || z >= 15.6);
+    lx.font = '800 12px Overpass,system-ui,sans-serif';
+    const bw = lx.measureText(b.n).width + 14;
+    lx.font = '600 12px Overpass,system-ui,sans-serif';
+    let name = more ? b.ns : ''; if (name.length > 26) name = name.slice(0, 25) + '…';
+    const tail = more && m != null ? (m < 25 ? 'at stop' : distText(m)) : '', nw = name ? lx.measureText(name).width : 0, dw = tail ? lx.measureText(tail).width + 7 : 0;
+    const w = bw + (more ? nw + dw + 16 : 0), x = o.x - w / 2, y = o.y - lift - 24;
+    if (used.some(u => x < u[0] + u[2] + 3 && x + w + 3 > u[0] && y < u[1] + 25 && y + 25 > u[1])) continue;
+    used.push([x, y, w]);
+    lx.fillStyle = light ? '#0d1b36' : '#eef2fa';
+    lx.fillRect(o.x - 1, y + 22, 2, 10);
+    if (more) {
+      lx.fillStyle = light ? '#fff' : '#0f1830'; lx.beginPath(); lx.roundRect(x, y, w, 23, 7); lx.fill();
+      lx.strokeStyle = o.sel ? '#f5b400' : light ? '#0d1b3630' : '#ffffff30'; lx.lineWidth = o.sel ? 2.5 : 1; lx.stroke();
+      lx.textAlign = 'left'; lx.fillStyle = light ? '#0d1b36' : '#eef2fa'; lx.fillText(name, x + bw + 8, y + 12.5);
+      lx.fillStyle = light ? '#55617a' : '#a3aec6'; if (tail) lx.fillText(tail, x + bw + 15 + nw, y + 12.5);
+    }
+    lx.fillStyle = HEX[b.kind]; lx.beginPath(); lx.roundRect(x, y, bw, 23, 7); lx.fill();
+    lx.textAlign = 'center'; lx.fillStyle = '#fff'; lx.font = '800 12px Overpass,system-ui,sans-serif'; lx.fillText(b.n, x + bw / 2, y + 12.5);
+  }
+}
+const busAt = pt => {
+  const lift = lengthPx(map.getZoom()) * .15, reach = Math.max(16, lengthPx(map.getZoom()) * .55);
+  let best = null, bd = reach;
+  for (const o of onScreen) { const d = Math.hypot(o.x - pt.x, o.y - lift - pt.y); if (d < bd) { bd = d; best = o.b; } }
+  return best;
+};
+async function loadStopsInView() {
+  if (!map || map.getZoom() < 14.3 || view.name === 'route' || view.name === 'bus') return;
+  const c = map.getCenter();
+  if (await stopsNear(c.lat, c.lng).catch(() => null)) redraw();
+}
+async function stopsNear(lat, lon) {
+  const a = (Math.round(lat / .005) * .005).toFixed(3), o = (Math.round(lon / .005) * .005).toFixed(3), key = a + o;
+  if (!stopCells.has(key)) {
+    const job = api('stops', { lat: a, lon: o }).then(d => { d.stops.forEach(s => stopsById.set(s.id, s)); return d.stops; });
+    job.catch(() => stopCells.delete(key));
+    stopCells.set(key, job);
+  }
+  return stopCells.get(key);
+}
+function decode(str) {
+  const pts = []; let i = 0, lat = 0, lon = 0;
+  const next = () => { let r = 0, s = 0, b; do { b = str.charCodeAt(i++) - 63; r |= (b & 31) << s; s += 5; } while (b >= 32); return r & 1 ? ~(r >> 1) : r >> 1; };
+  while (i < str.length) { lat += next(); lon += next(); pts.push([mx(lon / 1e5), my(lat / 1e5)]); }
+  return pts;
+}
+async function loadRoute(id) {
+  if (!routeGeo.has(id)) {
+    const d = await api('route', { id });
+    const raw = d.raw ? [d.raw.map(p => [mx(p[0]), my(p[1])])] : d.lines.map(decode);
+    d.lines = raw.filter(l => l.length > 1).map(makePath);
+    d.stops.forEach(s => stopsById.set(s.id, s));
+    routeGeo.set(id, d);
+    const now = performance.now(); // bend trips already under way onto the street
+    for (const b of buses.values()) if (b.r === id && b.path.len) {
+      const at = position(b, now).slice(0, 2), left = b.t0 + b.dur - now;
+      if (left > 500) { b.path = pathBetween(id, at, b.path.pts[b.path.pts.length - 1]); b.t0 = now; b.dur = left; }
+    }
+  }
+  return routeGeo.get(id);
+}
+
+/* ---------- views ---------- */
+function open(next, keep = true) {
+  if (keep) history_.push(view);
+  view = next;
+  follow = null; setRide(false);
+  $('#panel').classList.remove('low');
+  $('#body').scrollTop = 0;
+  render(); redraw();
+}
+let noteText = '';
+function notice(msg) { noteText = msg; render(); }
+const isSaved = (type, id) => saved.some(s => s.type === type && s.id === id);
+const star = (type, id, label) => `<button class="btn" data-act="save" data-type="${type}" data-id="${esc(id)}" data-label="${esc(label)}" aria-pressed="${isSaved(type, id)}">${isSaved(type, id) ? 'Saved' : 'Save'}</button>`;
+const minutes = eta => { const m = Math.floor((eta - Date.now() / 1000) / 60); return m < 1 ? 'Now' : m + ' min'; };
+function crowd(b) {
+  if (b.pc != null) return `About ${b.pc} rider${b.pc === 1 ? '' : 's'}` + (b.cap ? ` of ${b.cap}` : '');
+  const k = String(b.o || '').toLowerCase();
+  return /seats|many|empty/.test(k) ? 'Seats available' : /standing/.test(k) ? 'Standing room' : /full/.test(k) ? 'Full' : 'Not reported';
+}
+function lateness(b) {
+  if (b.late == null) return 'Not reported';
+  const m = Math.round(b.late / 60);
+  return m >= 2 ? `<span class="late">${m} min late</span>` : m <= -2 ? `${-m} min early` : '<span class="ok">On time</span>';
+}
+const alertList = list => list.map(a => `<details><summary>${esc(a.title)}</summary>${a.body ? `<p>${esc(a.body)}</p>` : ''}<div class="chips">${a.routes.slice(0, 12).map(r => tag(shortRoute(r))).join('')}</div></details>`).join('');
+const busItem = (b, end) => `<button class="item" data-act="bus" data-id="${esc(b.id)}">${tag(b.n)}<span><b>${esc(b.d || 'Not in service')}</b><small>${esc(b.ns ? 'Next: ' + b.ns : 'Bus ' + b.id.replace(/^.*_/, ''))}</small></span><span class="end">${end}</span></button>`;
+const here = b => ({ lon: lonOf(b.now[0]), lat: latOf(b.now[1]) });
+
+function render() {
+  $('nav').hidden = view.name !== 'home';
+  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
+  const keepOpen = [...document.querySelectorAll('#body details')].map(d => d.open), top = $('#body').scrollTop;
+  const f = document.activeElement?.closest('#body [data-act]')?.dataset, focusKey = f && [f.act, f.id, f.i].join();
+  const back = view.name === 'home' ? '' : '<button class="back" data-act="back">‹ Back</button>';
+  $('#body').innerHTML = (noteText ? `<div class="note" role="alert">${esc(noteText)}</div>` : '') + back + ({ home: viewHome, results: viewResults, bus: viewBus, stop: viewStop, route: viewRoute })[view.name]();
+  document.querySelectorAll('#body details').forEach((d, i) => { d.open = !!keepOpen[i]; });
+  $('#body').scrollTop = top;
+  $('#panel').classList.toggle('one', view.name === 'bus');
+  if (focusKey) [...document.querySelectorAll('#body [data-act]')].find(x => [x.dataset.act, x.dataset.id, x.dataset.i].join() === focusKey)?.focus({ preventScroll: true });
+}
+function viewHome() {
+  if (tab === 'alerts') return alerts.length ? alertList(alerts) : '<p>No service alerts in the feed right now.</p>';
+  if (tab === 'saved') return saved.length
+    ? saved.map(s => `<button class="item" data-act="${s.type}" data-id="${esc(s.id)}">${s.type === 'route' ? tag(s.label) : '<span class="tag stop">Stop</span>'}<span><b>${esc(s.type === 'route' ? 'Route ' + s.label : s.label)}</b></span><span class="end">›</span></button>`).join('')
+    : '<p>Nothing saved yet. Open a stop or route and press Save.</p>';
+  if (!place) return `<p>Use <b>Find buses near me</b>, or type an address to see the closest stops and buses.</p><p>You can also search a route like Q44, a bus number, or the 6-digit code on a stop sign. Tap any bus on the map to see where it is going.</p>`;
+  const list = (place.stops || []).map(s => ({ s, m: metres(place, s) })).sort((a, b) => a.m - b.m).slice(0, 6);
+  const near = [...buses.values()].filter(shown).map(b => ({ b, m: metres(place, here(b)) })).sort((a, b) => a.m - b.m).slice(0, 6);
+  return `<p>Near <b>${esc(place.label)}</b></p><h2>Closest stops</h2>` +
+    (place.error ? `<p>${esc(place.error)}</p>` : !place.stops ? '<p>Loading stops…</p>' : list.length ? list.map(({ s, m }) => {
+      const soon = (arrivals.get(s.id)?.rows || []).filter(a => a.eta && a.eta > Date.now() / 1000 - 30).sort((x, y) => x.eta - y.eta).slice(0, 3);
+      return `<button class="item" data-act="stop" data-id="${esc(s.id)}"><span class="tag stop">${walkMin(m)} min<br>walk</span><span><b>${esc(s.name)}</b><small>${soon.length ? soon.map(a => `${esc(a.n)} ${minutes(a.eta).toLowerCase()}`).join(', ') : esc(s.routes.slice(0, 5).map(shortRoute).join(', '))}</small></span><span class="end">›</span></button>`;
+    }).join('') : '<p>No bus stops within a short walk.</p>') +
+    `<h2>Closest buses</h2>` + (near.length ? near.map(({ b, m }) => busItem(b, distText(m))).join('') : '<p>No buses match your filters.</p>');
+}
+function viewResults() {
+  const r = view.rows;
+  return (r.length ? r.map((x, i) => `<button class="item" data-act="pick" data-i="${i}">${x.tag}<span><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span><span class="end">›</span></button>`).join('') : `<p>${view.busy ? 'Searching…' : 'No match. Try a route (B63), an NYC address, or a stop code.'}</p>`);
+}
+function timeline(b) {
+  const now = Date.now() / 1000, list = (calls.get(b.id) || []).filter(c => !c.eta || c.eta > now - 20).slice(0, 3);
+  if (!list.length && b.ns) list.push({ id: b.nid, n: b.ns, eta: b.eta, m: b.m });
+  if (!list.length) return '<p>Next stops are not reported.</p>';
+  return `<div class="line" style="--c:${HEX[b.kind]}">` + list.map((c, i) => `<button data-act="stop" data-id="${esc(c.id)}">${esc(c.n || 'Stop')}<small>${[c.eta ? minutes(c.eta) : '', i === 0 && c.m != null ? distText(c.m) : ''].filter(Boolean).join(', ')}</small></button>`).join('') + '</div>';
+}
+async function loadCalls(id) { try { calls.set(id, (await api('bus', { id })).calls); } catch {} }
+function viewBus() {
+  const b = buses.get(view.id);
+  if (!b) return '<p>This bus stopped reporting. It may have finished its trip.</p>';
+  const mine = alerts.filter(a => a.routes.includes(b.r)), age = b.at ? Math.max(0, Math.round(Date.now() / 1000 - b.at)) : null;
+  return `<div class="sign">${esc(b.n)} ${esc(b.d || 'Not in service')}<span>Bus ${esc(b.id.replace(/^.*_/, ''))}</span></div>
+  ${timeline(b)}
+  <div class="row" style="margin:0 0 12px"><button class="btn main" data-act="ride" aria-pressed="${ride}">${ride ? 'Leave the bus' : 'Ride along'}</button><button class="btn" data-act="follow" aria-pressed="${follow === b.id && !ride}">Follow</button><button class="btn" data-act="route" data-id="${esc(b.r)}">Whole route</button></div>
+  <dl>${place ? `<dt>From ${esc(place.label === 'your location' ? 'you' : place.label)}</dt><dd>${distText(metres(place, here(b)))}</dd>` : ''}
+  <dt>Schedule</dt><dd>${lateness(b)}</dd><dt>Crowding</dt><dd>${crowd(b)}</dd>
+  <dt>Status</dt><dd>${{ moving: 'In service', stopped: 'Not moving', layover: 'On a break at the terminal' }[b.p]}</dd>
+  ${age != null ? `<dt>Last GPS report</dt><dd>${age < 90 ? age + ' sec ago' : Math.round(age / 60) + ' min ago'}</dd>` : ''}</dl>
+  ${mine.length ? '<h2>Alerts on this route</h2>' + alertList(mine) : ''}`;
+}
+function viewStop() {
+  const s = stopsById.get(view.id), a = arrivals.get(view.id);
+  if (!s && !a) return '<p>Loading stop…</p>';
+  const dist = place && s ? metres(place, s) : Infinity, walk = dist < 2500 ? walkMin(dist) : null;
+  const rows = (a?.rows || []).filter(r => !r.eta || r.eta > Date.now() / 1000 - 45).sort((x, y) => (x.eta || 9e12) - (y.eta || 9e12));
+  return `<div class="sign">${esc(s?.name || 'Bus stop')}<span>Stop ${esc(s?.code || view.id.replace(/^.*_/, ''))}${walk ? `, about ${walk} min walk` : ''}</span></div>
+  <div class="row" style="margin-bottom:10px">${star('stop', view.id, s?.name || 'Bus stop')}</div>
+  ${a?.error ? `<p>${esc(a.error)}</p>` : !a ? '<p>Loading arrivals…</p>' : rows.length ? rows.map(r => {
+    const left = r.eta ? Math.floor((r.eta - Date.now() / 1000) / 60) : null;
+    const go = walk && left != null ? (left - walk > 0 ? `Leave in ${left - walk} min` : left === walk ? 'Leave now' : 'Hard to catch on foot') : '';
+    const sub = [place && buses.has(r.id) ? distText(metres(place, here(buses.get(r.id)))) + ' from you' : '', r.away != null ? (r.away < 1 ? 'Next stop' : `${r.away} stop${r.away === 1 ? '' : 's'} away`) : r.near, r.pc != null || r.o ? crowd(r) : '', go].filter(Boolean).join(', ');
+    return `<button class="item" data-act="bus" data-id="${esc(r.id)}">${tag(r.n)}<span><b>${esc(r.d)}</b><small>${esc(sub)}</small></span><span class="end">${r.eta ? minutes(r.eta) : esc(r.near || '')}</span></button>`;
+  }).join('') : '<p>No buses are on the way to this stop right now.</p>'}
+  ${s?.routes.length ? `<h2>Routes here</h2><div class="chips">${s.routes.map(r => `<button data-act="route" data-id="${esc(r)}">${tag(shortRoute(r))}</button>`).join('')}</div>` : ''}`;
+}
+function viewRoute() {
+  const n = shortRoute(view.id), g = routeGeo.get(view.id), info = routes.find(r => r.id === view.id), run = [...buses.values()].filter(b => b.r === view.id), mine = alerts.filter(a => a.routes.includes(view.id));
+  return `<div class="sign">${esc(n)}<span>${esc(info?.long || '')}</span></div>
+  <div class="row" style="margin-bottom:10px">${star('route', view.id, n)}</div>
+  ${mine.length ? '<h2>Alerts</h2>' + alertList(mine) : ''}
+  <h2>${run.length} bus${run.length === 1 ? '' : 'es'} running</h2>${run.map(b => busItem(b, b.p === 'layover' ? 'Break' : '›')).join('') || '<p>No buses are reporting on this route.</p>'}
+  <h2>Stops</h2>${view.error ? `<p>${esc(view.error)}</p>` : !g ? '<p>Loading route…</p>' : g.dirs.map(d => `<details><summary>${esc(d.name)} (${d.stops.length} stops)</summary>${d.stops.map(id => stopsById.get(id)).filter(Boolean).map(s => `<button class="item" data-act="stop" data-id="${esc(s.id)}"><span class="tag stop">${esc(s.code)}</span><span><b>${esc(s.name)}</b></span><span class="end">›</span></button>`).join('')}</details>`).join('')}`;
+}
+
+/* ---------- actions ---------- */
+async function openBus(id) {
+  const b = buses.get(id);
+  if (!b) { notice('That bus is not on the map right now.'); return; }
+  open({ name: 'bus', id, route: b.r });
+  const p = here(b); flyTo(p.lon, p.lat, 16.6);
+  await Promise.all([loadRoute(b.r).catch(() => {}), loadCalls(id)]);
+  if (view.id === id) { redraw(); render(); }
+}
+async function openStop(id) {
+  open({ name: 'stop', id });
+  const go = () => { const s = stopsById.get(id); if (s && view.id === id) { flyTo(s.lon, s.lat, 16); redraw(); render(); } };
+  if (stopsById.has(id)) go();
+  else api('stop', { stop: id }).then(d => { stopsById.set(id, d.stop); go(); }).catch(() => {});
+  await loadArrivals(id);
+  if (view.id === id) render();
+}
+async function loadArrivals(id) {
+  try { const d = await api('arrivals', { stop: id }); arrivals.set(id, { rows: d.arrivals }); }
+  catch (e) { if (!arrivals.get(id)?.rows) arrivals.set(id, { rows: [], error: e.message }); }
+}
+async function openRoute(id) {
+  open({ name: 'route', id });
+  try {
+    const g = await loadRoute(id);
+    if (view.id !== id) return;
+    const pts = g.lines.flatMap(l => l.pts);
+    if (pts.length && map) {
+      const box = new maplibregl.LngLatBounds();
+      pts.forEach(p => box.extend([lonOf(p[0]), latOf(p[1])]));
+      const pad = padding(); map.setPadding({ top: 0, left: 0, right: 0, bottom: 0 });
+      map.fitBounds(box, { padding: { top: pad.top + 50, left: pad.left + 40, right: 70, bottom: pad.bottom + 40 }, pitch: 40, duration: calm.matches ? 0 : 1100 });
+    }
+    redraw();
+  } catch (e) { view.error = e.message; }
+  render();
+}
+async function setPlace(lat, lon, label) {
+  if (lat < 40.4 || lat > 41.1 || lon < -74.4 || lon > -73.6) { notice('That spot is outside New York City. Type an NYC address to look around there.'); return; }
+  noteText = ''; place = { lat, lon, label }; tab = 'near'; history_ = [];
+  open({ name: 'home' }, false);
+  if (map) {
+    placeMarker?.remove();
+    const el = document.createElement('div'); el.className = 'pin';
+    placeMarker = new maplibregl.Marker({ element: el }).setLngLat([lon, lat]).addTo(map);
+    flyTo(lon, lat, 15.4);
+  }
+  await refreshPlace();
+}
+async function refreshPlace() {
+  const p = place; if (!p) return;
+  try { p.stops = await stopsNear(p.lat, p.lon); p.error = ''; } catch (e) { p.error = e.message; }
+  if (p !== place) return;
+  if (view.name === 'home') render(); redraw();
+  const top = (p.stops || []).slice().sort((a, b) => metres(p, a) - metres(p, b)).slice(0, 3);
+  await Promise.all(top.map(s => loadArrivals(s.id)));
+  if (p === place && view.name === 'home') render();
+}
+function locate() {
+  if (!navigator.geolocation || !isSecureContext) { notice('Location needs an https:// address. Type your address instead.'); return; }
+  notice('Finding you…');
+  navigator.geolocation.getCurrentPosition(
+    p => setPlace(p.coords.latitude, p.coords.longitude, 'your location'),
+    e => notice(e.code === 1 ? 'Location is blocked. Allow it in your browser, or type your address.' : 'Your location could not be found. Type your address instead.'),
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+}
+let searchNo = 0, searchTimer;
+async function search(q) {
+  const no = ++searchNo, key = norm(q), rows = [];
+  const show = busy => {
+    if (no !== searchNo) return;
+    if (view.name === 'results') { view = { name: 'results', rows, busy }; render(); } else open({ name: 'results', rows, busy });
+  };
+  if (/^\d{3,4}$/.test(q)) for (const b of buses.values()) if (b.id.endsWith('_' + q)) rows.push({ tag: tag(b.n), title: 'Bus ' + q, sub: b.d || '', go: () => openBus(b.id) });
+  if (/^\d{6}$/.test(q)) rows.push({ tag: '<span class="tag stop">Stop</span>', title: 'Stop ' + q, sub: 'Live arrivals', go: () => openStop('MTA_' + q) });
+  const rank = r => { const n = norm(r.n); return n === key || n === key + '+' ? 0 : n.startsWith(key) ? 1 : 9; };
+  routes.map(r => [rank(r), r]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0]).slice(0, 7).forEach(([, r]) => rows.push({ tag: tag(shortRoute(r.id)), title: r.long || 'Route ' + r.n, sub: 'Bus route', go: () => openRoute(r.id) }));
+  const wantPlace = q.length > 3 && !/^\d+$/.test(q);
+  show(wantPlace);
+  if (!wantPlace) return;
+  try {
+    const d = await (await fetch('https://geosearch.planninglabs.nyc/v2/autocomplete?' + new URLSearchParams({ text: q }), { signal: AbortSignal.timeout(8000) })).json();
+    (d.features || []).slice(0, 6).forEach(f => rows.push({ tag: '<span class="tag stop">Place</span>', title: f.properties.name, sub: String(f.properties.label || '').replace(f.properties.name + ', ', ''), go: () => setPlace(f.geometry.coordinates[1], f.geometry.coordinates[0], f.properties.name) }));
+  } catch { if (!rows.length && no === searchNo) noteText = 'Address search is not answering. Try again in a moment.'; }
+  show(false);
+}
+$('#q').addEventListener('input', e => {
+  clearTimeout(searchTimer); searchNo++; noteText = '';
+  const q = e.target.value.trim();
+  if (!q) { if (view.name === 'results') { view = history_.pop() || { name: 'home' }; render(); redraw(); } return; }
+  searchTimer = setTimeout(() => search(q), 280);
+});
+$('#q').addEventListener('keydown', e => { if (e.key === 'Enter' && view.name === 'results' && view.rows[0]) pick(0); });
+function pick(i) { const r = view.rows[i]; view = history_.pop() || { name: 'home' }; $('#q').value = ''; $('#q').blur(); r.go(); }
+$('#boro').onchange = $('#kind').onchange = () => { if (view.name !== 'home') { history_ = []; open({ name: 'home' }, false); } render(); map?.triggerRepaint(); };
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; render(); return; }
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const { act, id } = el.dataset;
+  if (act !== 'grip' && act !== 'locate') noteText = '';
+  if (act === 'bus') openBus(id);
+  else if (act === 'stop') openStop(id);
+  else if (act === 'route') openRoute(id);
+  else if (act === 'pick') pick(+el.dataset.i);
+  else if (act === 'back') { view = history_.pop() || { name: 'home' }; follow = null; setRide(false); render(); redraw(); }
+  else if (act === 'locate') locate();
+  else if (act === 'follow') { follow = follow === view.id && !ride ? null : view.id; setRide(false); render(); }
+  else if (act === 'ride') { setRide(!ride); follow = ride ? view.id : null; if (!ride) map?.easeTo({ zoom: 16.6, pitch: 55, duration: calm.matches ? 0 : 900 }); render(); }
+  else if (act === 'north') map?.easeTo({ bearing: 0, duration: calm.matches ? 0 : 500 });
+  else if (act === 'grip') $('#panel').classList.toggle('low');
+  else if (act === 'home') { follow = null; setRide(false); map?.easeTo({ ...CITY, padding: padding(), duration: calm.matches ? 0 : 1200 }); }
+  else if (act === 'tilt') { const on = $('#tilt').getAttribute('aria-pressed') !== 'true'; $('#tilt').setAttribute('aria-pressed', on); map?.easeTo({ pitch: on ? 55 : 0, bearing: on ? -12 : 0, duration: calm.matches ? 0 : 700 }); }
+  else if (act === 'theme') { theme = theme === 'dark' ? 'light' : 'dark'; store.set('theme', theme); document.documentElement.dataset.theme = theme; mapStyle().then(s => map?.setStyle(s, { diff: false })); }
+  else if (act === 'save') {
+    const { type, label } = el.dataset;
+    saved = isSaved(type, id) ? saved.filter(s => !(s.type === type && s.id === id)) : [...saved, { type, id, label }];
+    store.set('saved', saved); render();
+  }
+});
+
+/* ---------- refresh loop ---------- */
+let polling = false, lastPoll = 0;
+async function poll() {
+  if (polling || document.hidden) return;
+  polling = true; lastPoll = Date.now();
+  try {
+    const d = await api('vehicles');
+    if (d.t !== feedTime) { applyVehicles(d.buses); alerts = d.alerts; feedTime = d.t; }
+    feedError = '';
+  } catch (e) {
+    if (!feedTime && ['no_key', 'no_api'].includes(e.slug)) {
+      startDemo(e.slug === 'no_key' ? 'Live buses need MTA_KEY in Vercel.' : 'The live bus backend is not running here.');
+      polling = false; loadRoutes(); return poll();
+    }
+    feedError = e.message;
+  }
+  polling = false;
+  if (view.name === 'stop') await loadArrivals(view.id);
+  if (view.name === 'bus') await loadCalls(view.id);
+  if (view.name !== 'results') render();
+  if (view.name === 'home' && place) refreshPlace();
+  status();
+}
+function status() {
+  const age = Math.round(Date.now() / 1000 - feedTime), el = $('#status');
+  el.className = !feedTime ? (feedError ? 'bad' : '') : feedError || age > 90 ? 'old' : '';
+  const when = age < 90 ? `${Math.max(0, age)}s ago` : `${Math.round(age / 60)} min ago`;
+  el.title = feedError || `${buses.size.toLocaleString()} buses`;
+  el.lastElementChild.textContent = !feedTime ? feedError || 'Loading buses' : `${demo ? 'Demo' : feedError ? 'Delayed' : 'Live'} ${when}`;
+  $('#clock').textContent = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
+}
+const loadRoutes = () => api('routes').then(d => { routes = d.routes; }).catch(() => {});
+setInterval(() => { status(); if (Date.now() - lastPoll >= POLL) poll(); }, 1000);
+setInterval(() => { if ((view.name === 'bus' || view.name === 'stop') && !document.hidden && !document.activeElement?.closest('#body')) render(); }, 10000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastPoll >= POLL) poll(); });
+
+/* ---------- start ---------- */
+(async () => {
+  if (location.protocol === 'file:') startDemo('Live buses only work on the published site.');
+  else if (new URLSearchParams(location.search).has('demo')) startDemo('Remove ?demo from the address for live buses.');
+  render(); loadRoutes(); poll();
+  const style = await mapStyle();
+  try {
+    map = new maplibregl.Map({ container: 'map', style, ...CITY, maxPitch: 74, minZoom: 9, maxZoom: 20.5, maxBounds: [[-75, 40], [-73, 41.5]], attributionControl: false, canvasContextAttributes: { antialias: true } });
+  } catch { notice('This browser cannot show 3D maps. Search and arrivals still work.'); return; }
+  map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Bus data: MTA' }));
+  map.setPadding(padding());
+  map.on('style.load', addLayers);
+  map.on('render', drawLabels);
+  map.on('moveend', loadStopsInView);
+  map.on('zoomend', () => map.getSource('stops')?.setData(stopData()));
+  map.on('dragstart', () => { if (follow) { follow = null; setRide(false); render(); } });
+  map.on('rotatestart', e => { if (e.originalEvent && ride) { setRide(false); render(); } });
+  map.on('rotate', () => { $('#north svg').style.transform = `rotate(${-map.getBearing()}deg)`; });
+  map.on('click', e => {
+    const b = busAt(e.point); if (b) return openBus(b.id);
+    const r = 9, hit = map.getLayer('stops') && map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ['stops'] })[0];
+    if (hit) openStop(hit.properties.id);
+  });
+  map.on('mousemove', e => { map.getCanvas().style.cursor = busAt(e.point) ? 'pointer' : ''; });
+  let last = 0;
+  (function tick(t) {
+    requestAnimationFrame(tick);
+    const gap = calm.matches ? 1000 : ride ? 15 : map.getZoom() < 11.5 ? 200 : 33;
+    if (t - last < gap || document.hidden) return;
+    last = t;
+    const b = follow && buses.get(follow);
+    if (b?.now && !map.isZooming() && !map.isRotating() && !map.isEasing()) {
+      // Ride along sits behind and to the side of the bus, easing into place.
+      const c = map.getCenter(), k = calm.matches ? 1 : .1, to = (a, z) => a + (z - a) * k, cam = { center: [to(c.lng, lonOf(b.now[0])), to(c.lat, latOf(b.now[1]))] };
+      if (ride) {
+        const br = map.getBearing(), turn = ((b.now[2] - 32 - br + 540) % 360) - 180;
+        cam.bearing = br + turn * k * .5; cam.pitch = to(map.getPitch(), 66); cam.zoom = to(map.getZoom(), small() ? 19.6 : 20.1);
+      }
+      map.jumpTo(cam);
+    }
+    map.triggerRepaint();
+  })(0);
+  window.nycBuses = { map, buses, busLayer };
+})();
+</script>
+</body>
+</html>

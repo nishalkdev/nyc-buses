@@ -1,0 +1,6 @@
+{
+  "name": "nyc-buses",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" }
+}
