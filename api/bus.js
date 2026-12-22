@@ -118,9 +118,9 @@ const actions = {
     return { t: now(), buses, alerts: situations(d) };
   }),
   bus: q => {
-    const ref = param(q, 'id', /^(MTA NYCT|MTABC)_\d{1,5}$/).replace(/^.*_/, '');
+    const ref = param(q, 'id', /^(MTA NYCT|MTABC)_\d{1,5}$/); // the MTA only finds a bus by its full ID
     return cached(`bus ${ref}`, 20, async () => {
-      const d = delivery(await mta('/api/siri/vehicle-monitoring.json', { version: 2, OperatorRef: 'MTA', VehicleRef: ref, VehicleMonitoringDetailLevel: 'calls', MaximumNumberOfCallsOnwards: 5 }), 'VehicleMonitoringDelivery');
+      const d = delivery(await mta('/api/siri/vehicle-monitoring.json', { version: 2, VehicleRef: ref, VehicleMonitoringDetailLevel: 'calls', MaximumNumberOfCallsOnwards: 5 }), 'VehicleMonitoringDelivery');
       const j = d.VehicleMonitoringDelivery?.[0]?.VehicleActivity?.[0]?.MonitoredVehicleJourney || {}, out = new Map();
       for (const c of [...list(j.MonitoredCall), ...list(j.OnwardCalls?.OnwardCall ?? j.OnwardCalls)]) {
         const id = text(c?.StopPointRef);
