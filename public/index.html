@@ -612,6 +612,11 @@ function viewResults() {
 function timeline(b) {
   const now = Date.now() / 1000, list = (calls.get(b.id) || []).filter(c => !c.eta || c.eta > now - 20).slice(0, 3);
   if (!list.length && b.ns) list.push({ id: b.nid, n: b.ns, eta: b.eta, m: b.m });
+  // If the MTA sends fewer than 3, fill in the following stops from the route, without times.
+  if (list.length && list.length < 3) for (const d of routeGeo.get(b.r)?.dirs || []) {
+    const i = d.id === b.dir ? d.stops.indexOf(list[list.length - 1].id) : -1;
+    if (i >= 0) { d.stops.slice(i + 1, i + 4 - list.length).forEach(id => list.push({ id, n: stopsById.get(id)?.name })); break; }
+  }
   if (!list.length) return '<p>Next stops are not reported.</p>';
   return `<div class="line" style="--c:${HEX[b.kind]}">` + list.map((c, i) => `<button data-act="stop" data-id="${esc(c.id)}">${esc(c.n || 'Stop')}<small>${[c.eta ? minutes(c.eta) : '', i === 0 && c.m != null ? distText(c.m) : ''].filter(Boolean).join(', ')}</small></button>`).join('') + '</div>';
 }
