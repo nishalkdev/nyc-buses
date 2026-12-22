@@ -79,15 +79,17 @@ details p{margin:8px 0 0;font-size:14px;color:var(--soft);white-space:pre-line}
 .pin{width:20px;height:20px;border-radius:50%;background:var(--gold);border:4px solid #0d1b36;box-shadow:0 0 0 3px #fff}
 @media(max-width:720px){
 #panel{top:auto;left:0;right:0;bottom:0;width:auto;height:54dvh;border-radius:18px 18px 0 0;transition:height .25s}
-#panel.low{height:auto}
-#grip{display:block;width:100%;height:24px;flex:none}
-#grip::after{content:"";display:block;width:44px;height:5px;border-radius:3px;background:var(--line);margin:auto}
+#panel.low{height:auto;padding-bottom:env(safe-area-inset-bottom)}#panel.low>:not(#grip){display:none!important}#panel.low #grip{height:54px}#panel.low #peek{display:block}
+#panel.full{height:88dvh;max-height:88dvh}
+#panel.detail header,#panel.detail #demo{display:none}#panel.detail #body{padding-top:0}
+#grip{display:block;width:100%;height:28px;flex:none;touch-action:none;position:relative}
+#panel.drag{transition:none}#panel header{touch-action:pan-x}
+#grip::after{content:"";position:absolute;top:10px;left:50%;margin-left:-24px;width:48px;height:5px;border-radius:3px;background:var(--soft);opacity:.6}
+#peek{display:none;padding:22px 16px 0;text-align:center;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 header{padding:4px 16px 10px}#demo:not([hidden])+header{padding-top:12px}h1{display:none}
 #bar{left:12px;right:70px;transform:none;gap:10px;padding-right:10px}#bar .btn{padding:0 11px}
 #panel.one{height:auto;max-height:54dvh}#panel.one header,#panel.one #demo{display:none}#panel.one #body{padding-top:0}#panel.one .sign{font-size:17px;padding:11px 12px 8px;margin:6px 0 10px}
-#panel.low.one #body{display:block;max-height:142px;overflow:hidden}
-#panel.low nav,#panel.low #body,#panel.low .filters{display:none}
-.maplibregl-ctrl-bottom-right{bottom:54dvh!important}
+.maplibregl-ctrl-bottom-right{bottom:var(--sheet,54dvh)!important}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -104,7 +106,7 @@ header{padding:4px 16px 10px}#demo:not([hidden])+header{padding-top:12px}h1{disp
 </div>
 <div id="bar"><button class="btn" data-act="locate">Near me</button><b id="clock"></b><div id="status" role="status"><i></i><span>Loading</span></div></div>
 <section id="panel" aria-label="Bus finder">
-  <button id="grip" data-act="grip" aria-label="Expand or shrink panel"></button>
+  <button id="grip" data-act="grip" aria-label="Show or hide panel"><span id="peek"></span></button>
   <div id="demo" hidden></div>
   <header>
     <h1>NYC Buses Live in 3D</h1>
@@ -564,7 +566,7 @@ function open(next, keep = true) {
   if (keep) history_.push(view);
   view = next;
   follow = null; setRide(false);
-  $('#panel').classList.remove('low');
+  if ($('#panel').classList.contains('low')) { $('#panel').classList.remove('low'); setTimeout(settle); }
   $('#body').scrollTop = 0;
   render(); redraw();
 }
@@ -587,7 +589,9 @@ const alertList = list => list.map(a => `<details><summary>${esc(a.title)}</summ
 const busItem = (b, end) => `<button class="item" data-act="bus" data-id="${esc(b.id)}">${tag(b.n)}<span><b>${esc(b.d || 'Not in service')}</b><small>${esc(b.ns ? 'Next: ' + b.ns : 'Bus ' + b.id.replace(/^.*_/, ''))}</small></span><span class="end">${end}</span></button>`;
 const here = b => ({ lon: lonOf(b.now[0]), lat: latOf(b.now[1]) });
 
+let touching = false, renderLater = false;
 function render() {
+  if (touching) { renderLater = true; return; } // redrawing under a finger would cancel the swipe
   $('nav').hidden = view.name !== 'home';
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
   const keepOpen = [...document.querySelectorAll('#body details')].map(d => d.open), top = $('#body').scrollTop;
@@ -597,6 +601,8 @@ function render() {
   document.querySelectorAll('#body details').forEach((d, i) => { d.open = !!keepOpen[i]; });
   $('#body').scrollTop = top;
   $('#panel').classList.toggle('one', view.name === 'bus');
+  $('#panel').classList.toggle('detail', view.name === 'stop' || view.name === 'route');
+  $('#peek').textContent = view.name === 'home' || view.name === 'results' ? 'Search and nearby buses' : $('#body .sign')?.firstChild.textContent.trim() || 'Details';
   if (focusKey) [...document.querySelectorAll('#body [data-act]')].find(x => [x.dataset.act, x.dataset.id, x.dataset.i].join() === focusKey)?.focus({ preventScroll: true });
 }
 function viewHome() {
@@ -776,7 +782,7 @@ document.addEventListener('click', e => {
   else if (act === 'follow') { follow = follow === view.id && !ride ? null : view.id; setRide(false); render(); }
   else if (act === 'ride') { setRide(!ride); follow = ride ? view.id : null; if (!ride) map?.easeTo({ zoom: 16.6, pitch: 55, duration: calm.matches ? 0 : 900 }); render(); }
   else if (act === 'north') map?.easeTo({ bearing: 0, duration: calm.matches ? 0 : 500 });
-  else if (act === 'grip') $('#panel').classList.toggle('low');
+  else if (act === 'grip') sheet($('#panel').classList.contains('low') ? 'half' : 'low');
   else if (act === 'home') { follow = null; setRide(false); map?.easeTo({ ...CITY, padding: padding(), duration: calm.matches ? 0 : 1200 }); }
   else if (act === 'tilt') { const on = $('#tilt').getAttribute('aria-pressed') !== 'true'; $('#tilt').setAttribute('aria-pressed', on); map?.easeTo({ pitch: on ? 55 : 0, bearing: on ? -12 : 0, duration: calm.matches ? 0 : 700 }); }
   else if (act === 'theme') { theme = theme === 'dark' ? 'light' : 'dark'; store.set('theme', theme); document.documentElement.dataset.theme = theme; mapStyle().then(s => map?.setStyle(s, { diff: false })); }
@@ -786,6 +792,61 @@ document.addEventListener('click', e => {
     store.set('saved', saved); render();
   }
 });
+
+/* ---------- phone panel: swipe down to hide, up to open ---------- */
+const panel = $('#panel');
+function settle() { // keep the map centred in whatever space the panel leaves
+  if (!small()) return;
+  document.documentElement.style.setProperty('--sheet', panel.offsetHeight + 'px');
+  if (map && !map.isMoving()) map.easeTo({ padding: padding(), duration: calm.matches || ride ? 0 : 250 });
+  else map?.setPadding(padding());
+}
+function sheet(state) {
+  const from = panel.offsetHeight;
+  panel.classList.remove('drag');
+  panel.classList.toggle('low', state === 'low');
+  panel.classList.toggle('full', state === 'full');
+  panel.style.transition = 'none'; panel.style.height = '';
+  const to = panel.offsetHeight;
+  panel.style.height = from + 'px'; void panel.offsetHeight;
+  panel.style.transition = ''; panel.style.height = to + 'px';
+  setTimeout(() => { panel.style.height = ''; settle(); }, calm.matches ? 0 : 270);
+}
+let swipe = null;
+const release = e => { if (!e.touches.length) { touching = false; if (renderLater) { renderLater = false; setTimeout(render, 350); } } };
+addEventListener('touchend', release); addEventListener('touchcancel', release);
+panel.addEventListener('touchstart', e => {
+  touching = true;
+  const t = e.touches[0];
+  swipe = small() && e.touches.length === 1 ? { x: t.clientX, y: t.clientY, h: panel.offsetHeight, body: $('#body').contains(e.target), last: t.clientY, time: e.timeStamp, speed: 0, on: false } : null;
+}, { passive: true });
+panel.addEventListener('touchmove', e => {
+  if (!swipe) return;
+  const t = e.touches[0], dy = t.clientY - swipe.y;
+  if (!swipe.on) {
+    if (Math.hypot(dy, t.clientX - swipe.x) < 8) return;
+    // Inside the list, only a pull down from the very top moves the panel. Everything else scrolls.
+    if (Math.abs(dy) < Math.abs(t.clientX - swipe.x) || (swipe.body && (dy < 0 || $('#body').scrollTop > 0))) { swipe = null; return; }
+    swipe.on = true; swipe.was = panel.classList.contains('low') ? 'low' : panel.classList.contains('full') ? 'full' : 'half';
+    panel.classList.remove('low'); panel.classList.add('drag');
+  }
+  if (e.cancelable) e.preventDefault();
+  swipe.speed = (t.clientY - swipe.last) / Math.max(1, e.timeStamp - swipe.time); swipe.last = t.clientY; swipe.time = e.timeStamp;
+  panel.style.maxHeight = 'none';
+  panel.style.height = clamp(swipe.h - dy, 54, innerHeight * .88) + 'px';
+}, { passive: false });
+function endSwipe() {
+  const g = swipe; swipe = null;
+  if (!g?.on) return;
+  const h = panel.offsetHeight, order = ['low', 'half', 'full'], i = order.indexOf(g.was), moved = g.last - g.y;
+  panel.style.maxHeight = '';
+  let to = h < innerHeight * .28 ? 'low' : h > innerHeight * .7 ? 'full' : 'half';
+  // A quick flick or a short pull is enough to move one step.
+  if ((to === g.was && Math.abs(moved) > 60) || (Math.abs(g.speed) > .35 && Math.sign(g.speed) === Math.sign(moved) && Math.abs(moved) < 260)) to = order[clamp(i + (moved > 0 ? -1 : 1), 0, 2)];
+  sheet(to);
+}
+panel.addEventListener('touchend', endSwipe);
+panel.addEventListener('touchcancel', endSwipe);
 
 /* ---------- refresh loop ---------- */
 let polling = false, lastPoll = 0;
