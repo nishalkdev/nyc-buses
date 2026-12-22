@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>NYC Buses Live in 3D</title>
 <meta name="description" content="Watch New York City buses move on a 3D map, find buses near you and see arrival times.">
+<meta name="theme-color" content="#0f1830">
+<meta property="og:title" content="NYC Buses Live in 3D">
+<meta property="og:description" content="Watch every NYC bus move on a 3D map and see when yours arrives.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1830'/%3E%3Crect x='7' y='6' width='18' height='18' rx='3' fill='%23f5b400'/%3E%3Crect x='9' y='10' width='14' height='7' rx='1' fill='%230f1830'/%3E%3Ccircle cx='11.500' cy='25' r='2.200' fill='%23f5b400'/%3E%3Ccircle cx='20.500' cy='25' r='2.200' fill='%23f5b400'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css">
@@ -140,9 +144,10 @@ const metres = (a, b) => Math.hypot(mx(a.lon) - mx(b.lon), my(a.lat) - my(b.lat)
 const walkMin = m => Math.max(1, Math.ceil(m * 1.25 / 80)); // street detour, 80 m a minute
 const distText = m => m < 160 ? Math.round(m * 3.281 / 10) * 10 + ' ft' : (m / 1609.34).toFixed(1) + ' mi';
 const norm = s => String(s).toUpperCase().replace(/[\s-]/g, '').replace('SBS', '+');
+const SIDE = { N: 'Northbound', S: 'Southbound', E: 'Eastbound', W: 'Westbound', NE: 'Northeast-bound', NW: 'Northwest-bound', SE: 'Southeast-bound', SW: 'Southwest-bound' };
 const shortRoute = id => String(id).replace(/^.*_/, '').replace(/\+$/, '-SBS');
 const kindOf = n => /\+|SBS/i.test(n) ? 'select' : /^(BXM|BM|QM|SIM|X)\d/i.test(n) ? 'express' : 'local';
-const boroOf = n => /^BX/i.test(n) ? 'BX' : /^(BM|B)\d/i.test(n) ? 'B' : /^(QM|Q)\d/i.test(n) ? 'Q' : /^(SIM|S)\d/i.test(n) ? 'S' : /^M\d/i.test(n) ? 'M' : '';
+const boroOf = n => /^BX/i.test(n) ? 'BX' : /^(BM|B|X)\d/i.test(n) ? 'B' : /^(QM|Q)\d/i.test(n) ? 'Q' : /^(SIM|S)\d/i.test(n) ? 'S' : /^M\d/i.test(n) ? 'M' : '';
 const tag = n => `<span class="tag ${kindOf(n)}">${esc(n)}</span>`;
 const LIVE_POLL = 32000;
 const calm = matchMedia('(prefers-reduced-motion:reduce)');
@@ -270,15 +275,19 @@ function position(b, now) {
   p[2] = (prev + turn * .18 + 360) % 360;
   return b.now = p;
 }
+let lastApply = 0;
 function applyVehicles(list) {
   const now = performance.now(), seen = new Set();
+  // Glide for as long as updates have really been taking, so buses do not stop and wait.
+  const glide = demo ? POLL : lastApply ? clamp(now - lastApply, 25000, 75000) : 45000;
+  lastApply = now;
   for (const v of list) {
     seen.add(v.id);
     const to = [mx(v.lon), my(v.lat)], old = buses.get(v.id);
     const from = old ? position(old, now).slice(0, 2) : v.was ? [mx(v.was[0]), my(v.was[1])] : to;
     const jump = Math.hypot(to[0] - from[0], to[1] - from[1]) > 1500 * UNIT;
     v.path = !jump ? pathBetween(v.r, from, to) : makePath([to, to]);
-    v.dur = POLL;
+    v.dur = glide;
     v.t0 = now; v.now = old && !jump ? old.now : [...(jump ? to : from), v.h ?? 0];
     v.kind = kindOf(v.n); v.boro = boroOf(v.n);
     buses.set(v.id, v);
@@ -601,7 +610,7 @@ function viewHome() {
   return `<p>Near <b>${esc(place.label)}</b></p><h2>Closest stops</h2>` +
     (place.error ? `<p>${esc(place.error)}</p>` : !place.stops ? '<p>Loading stops…</p>' : list.length ? list.map(({ s, m }) => {
       const soon = (arrivals.get(s.id)?.rows || []).filter(a => a.eta && a.eta > Date.now() / 1000 - 30).sort((x, y) => x.eta - y.eta).slice(0, 3);
-      return `<button class="item" data-act="stop" data-id="${esc(s.id)}"><span class="tag stop">${walkMin(m)} min<br>walk</span><span><b>${esc(s.name)}</b><small>${soon.length ? soon.map(a => `${esc(a.n)} ${minutes(a.eta).toLowerCase()}`).join(', ') : esc(s.routes.slice(0, 5).map(shortRoute).join(', '))}</small></span><span class="end">›</span></button>`;
+      return `<button class="item" data-act="stop" data-id="${esc(s.id)}"><span class="tag stop">${walkMin(m)} min<br>walk</span><span><b>${esc(s.name)}</b><small>${SIDE[s.dir] ? SIDE[s.dir] + ': ' : ''}${soon.length ? soon.map(a => `${esc(a.n)} ${minutes(a.eta).toLowerCase()}`).join(', ') : esc(s.routes.slice(0, 5).map(shortRoute).join(', '))}</small></span><span class="end">›</span></button>`;
     }).join('') : '<p>No bus stops within a short walk.</p>') +
     `<h2>Closest buses</h2>` + (near.length ? near.map(({ b, m }) => busItem(b, distText(m))).join('') : '<p>No buses match your filters.</p>');
 }
@@ -639,7 +648,7 @@ function viewStop() {
   if (!s && !a) return '<p>Loading stop…</p>';
   const dist = place && s ? metres(place, s) : Infinity, walk = dist < 2500 ? walkMin(dist) : null;
   const rows = (a?.rows || []).filter(r => !r.eta || r.eta > Date.now() / 1000 - 45).sort((x, y) => (x.eta || 9e12) - (y.eta || 9e12));
-  return `<div class="sign">${esc(s?.name || 'Bus stop')}<span>Stop ${esc(s?.code || view.id.replace(/^.*_/, ''))}${walk ? `, about ${walk} min walk` : ''}</span></div>
+  return `<div class="sign">${esc(s?.name || 'Bus stop')}<span>Stop ${esc(s?.code || view.id.replace(/^.*_/, ''))}${SIDE[s?.dir] ? ', ' + SIDE[s.dir].toLowerCase() : ''}${walk ? `, about ${walk} min walk` : ''}</span></div>
   <div class="row" style="margin-bottom:10px">${star('stop', view.id, s?.name || 'Bus stop')}</div>
   ${a?.error ? `<p>${esc(a.error)}</p>` : !a ? '<p>Loading arrivals…</p>' : rows.length ? rows.map(r => {
     const left = r.eta ? Math.floor((r.eta - Date.now() / 1000) / 60) : null;
@@ -786,6 +795,7 @@ async function poll() {
   try {
     const d = await api('vehicles');
     if (d.t !== feedTime) { applyVehicles(d.buses); alerts = d.alerts; feedTime = d.t; }
+    else lastPoll = Date.now() - POLL + 12000; // same snapshot as before: look again soon
     feedError = '';
   } catch (e) {
     if (!feedTime && ['no_key', 'no_api'].includes(e.slug)) {

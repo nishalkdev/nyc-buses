@@ -168,9 +168,20 @@ const actions = {
   }
 };
 
+// Stops one visitor from using up the MTA key. Shared copies from Vercel's edge do not count.
+const visits = new Map();
+function limit(req) {
+  const who = String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0], minute = Math.floor(Date.now() / 60000);
+  if (visits.minute !== minute) { visits.clear(); visits.minute = minute; }
+  const n = (visits.get(who) || 0) + 1;
+  visits.set(who, n);
+  if (who && n > 200) throw new ApiError('too_many', 'Too many requests. Try again in a minute.', 429);
+}
+
 export default async function handler(req, res) {
   let status = 200, body, shared = 'no-store';
   try {
+    limit(req);
     if (!KEY) throw new ApiError('no_key', 'Add MTA_KEY in Vercel.', 503);
     const q = new URL(req.url, 'http://localhost').searchParams, action = q.get('action') || '';
     if (!Object.hasOwn(actions, action)) throw new ApiError('bad_request', 'Unknown action.', 400);
