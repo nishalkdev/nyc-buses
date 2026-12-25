@@ -64,6 +64,20 @@ export function parse(buf) {
 const plain = v => String(v ?? '').replace(/<br\s*\/?>|<\/(p|li|div)>/gi, '\n').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#0?39;|&rsquo;/g, "'").replace(/&quot;/g, '"').replace(/\n{3,}/g, '\n\n').trim();
 const english = t => { const l = t?.translation || []; return plain((l.find(x => x.language === 'en') || l[0])?.text); };
 
+// The MTA feed sometimes drops a whole line for one update. Keep that line's last known trains for a few minutes.
+const lastSeen = new Map();
+export function steady(rows, t) {
+  const have = new Set(rows.map(r => r[1]));
+  for (const [route, old] of lastSeen) {
+    const gap = t - old.t;
+    if (have.has(route)) continue;
+    if (gap > 180) { lastSeen.delete(route); continue; }
+    for (const r of old.rows) rows.push([...r.slice(0, 5), r[5] == null ? null : r[5] - gap, r[6], r[7].map((c, i) => i ? c : c - gap)]);
+  }
+  for (const route of have) { const mine = rows.filter(r => r[1] === route); if (mine.filter(r => r[3]).length >= 3) lastSeen.set(route, { t, rows: mine }); else lastSeen.delete(route); }
+  return rows;
+}
+
 export default serve({
   // One row per train: [id, route, direction, running, standing at stop, last report, station ids, times].
   // Direction 0 is north, 1 is south. Times are seconds after `t`, each one counted from the one before.
@@ -81,7 +95,7 @@ export default serve({
       const clock = stops.map(([, a, d], i) => (i === 0 && x.stops[0].id.slice(0, 3) === stops[0][0] && !x.stops[0].arr ? d : a) - t);
       rows.push([x.id, x.route, dir, x.assigned || car?.at ? 1 : 0, standing ? 1 : 0, car?.at ? car.at - t : null, stops.map(s => s[0]).join(' '), clock.map((c, i) => i ? c - clock[i - 1] : c)]);
     }
-    return { t, late: FEEDS.length - ok.length, rows };
+    return { t, late: FEEDS.length - ok.length, rows: steady(rows, t) };
   }, 300),
 
   // Delays and changes that apply right now.
@@ -95,6 +109,8 @@ export default serve({
       if (!title || !routes.length) continue;
       const m = a['transit_realtime.mercury_alert'] || {};
       const body = english(a.description_text);
+      const twin = out.find(o => o.title === title); // the same news is often listed once per line
+      if (twin) { twin.routes = [...new Set([...twin.routes, ...routes])]; continue; }
       out.push({ id: e.id, kind: plain(m.alert_type) || 'Service change', title, body: body && body !== title ? body.slice(0, 1200) : null, routes });
     }
     return { t, alerts: out };

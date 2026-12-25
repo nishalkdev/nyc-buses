@@ -140,7 +140,8 @@ async function replan() {
     plan.opts = opts.sort((a, b) => cost(a) - cost(b)).filter(o => { const k = key(o); return !seen.has(k) && seen.add(k) && o.arr - now < quick * 2 + 900; }).slice(0, 5);
     if (view.name === 'plan') render();
   };
-  if (SUB) {
+  const sameStation = from.station != null && to.station != null && stations[from.station].hub === stations[to.station].hub;
+  if (SUB && !sameStation) {
     if (plan.stepFree) await loadLifts();
     const cons = connections(now), a = walkTo(from), b = walkTo(to), go = o => { const r = a.length && b.length && ride1(cons, now, a, b, o); if (r) opts.push(r); return r; };
     const first = go({}); go({ slack: 300 });
