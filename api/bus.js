@@ -1,15 +1,11 @@
 // Small backend between the website and MTA Bus Time.
 // Keeps the key private and caches replies so visitors share MTA calls.
-import { gzipSync } from 'node:zlib';
+import { ApiError, cached, now, param, serve, DAY } from '../lib/serve.js';
 
 const KEY = (process.env.MTA_KEY || '').trim();
 const BASE = process.env.MTA_BASE || 'https://bustime-classic.mta.info';
 const ALL_BUSES = 31; // the MTA may revoke keys that poll all buses faster than every 30 s
-const DAY = 86400;
 
-class ApiError extends Error {
-  constructor(slug, message, status = 502) { super(message); this.slug = slug; this.status = status; }
-}
 const badKey = () => new ApiError('bad_key', 'The MTA did not accept the key saved in Vercel.');
 
 async function mta(path, query = {}, wait = 20000) {
@@ -20,31 +16,6 @@ async function mta(path, query = {}, wait = 20000) {
   if (res.status === 401 || res.status === 403 || /API key is/i.test(body.slice(0, 2000))) throw badKey();
   try { if (res.ok) return JSON.parse(body); } catch {}
   throw new ApiError('mta_down', `The MTA bus feed returned an error (${res.status}).`);
-}
-
-/* ---------- cache: one MTA call at a time per item, older copy while it is down ---------- */
-const cache = new Map();
-async function cached(name, ttl, build, maxStale = 600) {
-  const now = () => Date.now() / 1000;
-  let e = cache.get(name);
-  if (!e) {
-    if (cache.size > 800) for (const k of [...cache.keys()].slice(0, 200)) if (k !== 'vehicles') cache.delete(k);
-    cache.set(name, e = { at: 0, tried: 0 });
-  }
-  const left = () => Math.max(1, Math.floor(ttl - (now() - e.at)));
-  if (e.data && now() - e.at < ttl) return { data: e.data, left: left() };
-  const usable = e.data && now() - e.at < maxStale;
-  if (!e.job) {
-    if (e.error && now() - e.tried < Math.min(ttl, ALL_BUSES)) { // wait before trying again after a failure
-      if (usable) return { data: e.data, left: 5 };
-      throw e.error;
-    }
-    e.tried = now();
-    e.job = build(e.data).then(d => { e.data = d; e.at = e.tried; e.error = null; }, err => { e.error = err; }).finally(() => { e.job = null; });
-  }
-  await e.job;
-  if (e.error) { if (usable && e.error.slug !== 'bad_key') return { data: e.data, left: 5 }; throw e.error; }
-  return { data: e.data, left: left() };
 }
 
 /* ---------- reading MTA replies ---------- */
@@ -93,13 +64,21 @@ function delivery(siri, kind) {
 }
 const stopRow = s => ({ id: s.id, name: s.name, code: s.code ?? tail(s.id), lat: s.lat, lon: s.lon, dir: s.direction ?? '', routes: s.routeIds ?? (s.routes || []).map(r => r.id) });
 
-/* ---------- requests ---------- */
-const now = () => Math.floor(Date.now() / 1000);
-function param(q, name, pattern) {
-  const v = q.get(name) ?? '';
-  if (!pattern.test(v)) throw new ApiError('bad_request', `Missing or invalid: ${name}`, 400);
-  return v;
+// Every bus in the city as short rows, with repeated names sent once. About half the download.
+function pack({ t, buses, alerts }) {
+  const table = () => { const ids = new Map(), rows = []; return { rows, add(key, row) { if (key == null) return -1; if (!ids.has(key)) { ids.set(key, rows.length); rows.push(row); } return ids.get(key); } }; };
+  const routes = table(), dests = table(), stops = table(), e5 = v => Math.round(v * 1e5), gap = (v, from) => v == null ? null : v - from;
+  const crowd = ['seatsAvailable', 'standingAvailable', 'full'], doing = ['moving', 'stopped', 'layover'];
+  const rows = buses.map(b => {
+    const r = [b.id.replace('MTA NYCT_', ''), routes.add(b.r, [b.r, b.n]), dests.add(b.d, b.d), b.dir ?? '', e5(b.lat), e5(b.lon), b.h == null ? null : Math.round(b.h), doing.indexOf(b.p),
+      stops.add(b.nid, [b.nid, b.ns]), b.away ?? null, b.m ?? null, gap(b.eta, t), b.late ?? null, gap(b.at, t), b.pc ?? null, b.cap ?? null, crowd.indexOf(b.o)];
+    if (b.was) r.push(e5(b.was[1]) - r[4], e5(b.was[0]) - r[5]);
+    return r;
+  });
+  return { t, routes: routes.rows, dests: dests.rows, stops: stops.rows, rows, alerts };
 }
+
+/* ---------- requests ---------- */
 function coord(q, name, min, max) {
   const v = +param(q, name, /^-?\d{1,3}(\.\d{1,12})?$/);
   if (v < min || v > max) throw new ApiError('out_of_area', 'That spot is outside New York City.', 400);
@@ -116,7 +95,7 @@ const actions = {
     const buses = list(d.VehicleMonitoringDelivery?.[0]?.VehicleActivity).map(journey).filter(b => b && b.lat && b.lon);
     for (const b of buses) if (was.has(b.id)) b.was = was.get(b.id);
     return { t: now(), buses, alerts: situations(d) };
-  }),
+  }).then(({ data, left }) => ({ data: data.packed ??= pack(data), left })),
   bus: q => {
     const ref = param(q, 'id', /^(MTA NYCT|MTABC)_\d{1,5}$/); // the MTA only finds a bus by its full ID
     return cached(`bus ${ref}`, 20, async () => {
@@ -168,39 +147,4 @@ const actions = {
   }
 };
 
-// Stops one visitor from using up the MTA key. Shared copies from Vercel's edge do not count.
-const visits = new Map();
-function limit(req) {
-  const who = String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0], minute = Math.floor(Date.now() / 60000);
-  if (visits.minute !== minute) { visits.clear(); visits.minute = minute; }
-  const n = (visits.get(who) || 0) + 1;
-  visits.set(who, n);
-  if (who && n > 200) throw new ApiError('too_many', 'Too many requests. Try again in a minute.', 429);
-}
-
-export default async function handler(req, res) {
-  let status = 200, body, shared = 'no-store';
-  try {
-    limit(req);
-    if (!KEY) throw new ApiError('no_key', 'Add MTA_KEY in Vercel.', 503);
-    const q = new URL(req.url, 'http://localhost').searchParams, action = q.get('action') || '';
-    if (!Object.hasOwn(actions, action)) throw new ApiError('bad_request', 'Unknown action.', 400);
-    const { data, left } = await actions[action](q);
-    body = data;
-    // Vercel's edge shares this copy between visitors, and hands out the last one while it fetches the next.
-    shared = `max-age=${left}, stale-while-revalidate=120`;
-  } catch (e) {
-    if (!(e instanceof ApiError)) console.error('bus api:', e.message);
-    status = e.status || 500;
-    body = { error: e.slug || 'server', message: e instanceof ApiError ? e.message : 'The server hit an unexpected problem.' };
-  }
-  res.statusCode = status;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Vercel-CDN-Cache-Control', shared);
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Vary', 'Accept-Encoding');
-  const json = JSON.stringify(body);
-  if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) { res.setHeader('Content-Encoding', 'gzip'); res.end(gzipSync(json)); }
-  else res.end(json);
-}
+export default serve(actions, () => { if (!KEY) throw new ApiError('no_key', 'Add MTA_KEY in Vercel.', 503); });
